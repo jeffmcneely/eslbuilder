@@ -210,6 +210,9 @@
     <button class="btn btn-primary mb-3" data-bs-toggle="modal" data-bs-target="#automodModal">
       🤖 Start Automoderator
     </button>
+        <a href="/automod" class="btn btn-sm btn-info ms-2" title="View automated moderation dashboard">
+          📊 Automod Dashboard
+        </a>
     
     <p>Review generated definition images and remove any that are inappropriate or incorrect. Click an image to expand/collapse.</p>
 
@@ -220,9 +223,6 @@
         <button class="btn btn-sm btn-outline-info ms-2" onclick="refreshCache()" title="Rescan asset directory and refresh cache">
           🔄 Refresh Cache
         </button>
-        <a href="/automod" class="btn btn-sm btn-info ms-2" title="View automated moderation dashboard">
-          📊 Automod Dashboard
-        </a>
         <span class="ms-4"><strong>Function label:</strong></span>
         <div id="function-label-buttons" class="ms-2 btn-group" role="group">
           <button class="btn btn-sm btn-outline-success" onclick="filterByFunctionLabel('noun', event)">Noun</button>
