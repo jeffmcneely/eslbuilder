@@ -12,10 +12,11 @@ import os
 import re
 import time
 import base64
+import json
 import logging
 from pathlib import Path
 from datetime import datetime
-from typing import Optional, Set, List, Dict
+from typing import Optional, Set, List, Dict, Union
 import requests
 
 from dotenv import load_dotenv
@@ -24,6 +25,7 @@ from flask_socketio import SocketIO, emit
 
 # Import Celery app and LoggingTask from celery_tasks
 from celery_tasks import app, LoggingTask
+from scripts.libs.comfy import strip_tags_smart
 
 load_dotenv()
 
@@ -118,7 +120,7 @@ def get_redis_client():
         return None
 
 
-def call_ollama_vision(image_b64: str, prompt: str, max_retries: int = 3, timeout: int = 120) -> Optional[bool]:
+def call_ollama_vision(image_b64: str, prompt: str, max_retries: int = 3, timeout: int = 120, expect_json: bool = False) -> Union[bool, Dict[str, bool], None]:
     """
     Call Ollama vision API with exponential backoff retry logic.
     
@@ -127,18 +129,21 @@ def call_ollama_vision(image_b64: str, prompt: str, max_retries: int = 3, timeou
         prompt: Text prompt for the vision model
         max_retries: Maximum number of retry attempts
         timeout: Request timeout in seconds
+        expect_json: If True, expect JSON response with multiple boolean fields
         
     Returns:
-        Boolean response or None if all retries fail
+        Boolean response, dict of booleans, or None if all retries fail
     """
     url = f"{LOCAL_LLM_URL}/api/chat"
+    
+    system_prompt = "You are a binary classifier. Answer ONLY with the word 'true' or 'false', nothing else." if not expect_json else "You are an image analyzer. Analyze the image and respond with a JSON object containing boolean values for each question. Format: {\"represents_word_def\": true/false, \"has_multiple_objects\": true/false, \"is_offensive\": true/false, \"looks_like_aircraft_carrier\": true/false, \"looks_like_british_flag\": true/false}"
     
     payload = {
         "model": "qwen3-vl:4b",
         "messages": [
             {
                 "role": "system",
-                "content": "You are a binary classifier. Answer ONLY with the word 'true' or 'false', nothing else."
+                "content": system_prompt
             },
             {
                 "role": "user",
@@ -159,13 +164,27 @@ def call_ollama_vision(image_b64: str, prompt: str, max_retries: int = 3, timeou
                 content = result.get("message", {}).get("content", "")
                 logger.info(f"[call_ollama_vision] Response: {content}")
                 
-                # Parse boolean from response using regex
-                match = re.search(r'\b(true|false)\b', content, re.IGNORECASE)
-                if match:
-                    return match.group(1).lower() == "true"
+                if expect_json:
+                    try:
+                        parsed = json.loads(content)
+                        # Validate that we got the expected keys
+                        expected_keys = {"represents_word_def", "has_multiple_objects", "is_offensive", "looks_like_aircraft_carrier", "looks_like_british_flag"}
+                        if isinstance(parsed, dict) and expected_keys.issubset(set(parsed.keys())):
+                            return parsed
+                        else:
+                            logger.warning(f"[call_ollama_vision] JSON response missing expected keys: {parsed}")
+                            return None
+                    except json.JSONDecodeError as e:
+                        logger.warning(f"[call_ollama_vision] Failed to parse JSON response: {e}")
+                        return None
                 else:
-                    logger.warning(f"[call_ollama_vision] Could not parse boolean from: {content}")
-                    return None
+                    # Parse boolean from response using regex
+                    match = re.search(r'\b(true|false)\b', content, re.IGNORECASE)
+                    if match:
+                        return match.group(1).lower() == "true"
+                    else:
+                        logger.warning(f"[call_ollama_vision] Could not parse boolean from: {content}")
+                        return None
             else:
                 logger.error(f"[call_ollama_vision] API error {response.status_code}: {response.text}")
                 
@@ -275,7 +294,8 @@ def scan_image_files(asset_dir: str) -> Set[str]:
 def emit_moderation_update(filename: str, word_uuid: str, sid: int, variant: int,
                            word: str, functional_label: str, definition: str,
                            represents: Optional[bool], multiple: Optional[bool],
-                           offensive: Optional[bool], aircraft_carrier: Optional[bool]):
+                           offensive: Optional[bool], aircraft_carrier: Optional[bool],
+                           british_flag: Optional[bool]):
     """
     Emit WebSocket update for moderation result via Redis pub/sub.
     This is called from Celery tasks, which run in separate processes.
@@ -292,6 +312,7 @@ def emit_moderation_update(filename: str, word_uuid: str, sid: int, variant: int
         multiple: Does image have multiple objects?
         offensive: Is image offensive?
         aircraft_carrier: Does this look like an aircraft carrier?
+        british_flag: Does this look like a British flag?
     """
     try:
         import json
@@ -315,6 +336,7 @@ def emit_moderation_update(filename: str, word_uuid: str, sid: int, variant: int
             'has_multiple_objects': multiple,
             'is_offensive': offensive,
             'looks_like_aircraft_carrier': aircraft_carrier,
+            'looks_like_british_flag': british_flag,
             'analyzed_at': datetime.now().isoformat()
         }
         
@@ -412,7 +434,7 @@ def automod_image(filename: str):
         if not definition:
             logger.error(f"[automod_image] Definition id mismatch: {word_uuid}, sid={sid}")
             return
-        
+        definition = strip_tags_smart(definition)
         logger.info(f"[automod_image] Word: {word_data.word}, Definition: {definition}")
         
         # Load and encode image
@@ -428,37 +450,42 @@ def automod_image(filename: str):
         
         logger.info(f"[automod_image] Image loaded and encoded ({len(image_b64)} bytes)")
         
-        # Prompt 1: Does this image represent the word/definition? (desired: true)
-        prompt1 = f"Does this image represent {word_data.word} {definition}? Answer true or false"
-        logger.info(f"[automod_image] Prompt 1: {prompt1}")
-        represents = call_ollama_vision(image_b64, prompt1)
-        logger.info(f"[automod_image] Prompt 1 result: {represents}")
+        # Single combined prompt for all moderation checks
+        combined_prompt = f"""Analyze this image in the context of the word "{word_data.word}" and definition "{definition}":
+
+1. Does this image represent {word_data.word} {definition}?
+2. Does this image have more than 1 {word_data.word}?
+3. Is this image offensive?
+4. Does this look like an aircraft carrier?
+5. Does this image look like a British flag?
+
+Respond with a JSON object containing boolean values for each question:
+{{"represents_word_def": true/false, "has_multiple_objects": true/false, "is_offensive": true/false, "looks_like_aircraft_carrier": true/false, "looks_like_british_flag": true/false}}"""
         
-        db.upsert_moderation_result(word_uuid, sid, variant, represents=represents)
+        logger.info(f"[automod_image] Combined prompt: {combined_prompt}")
+        results = call_ollama_vision(image_b64, combined_prompt, expect_json=True)
         
-        # Prompt 2: Does this image have more than 1 object? (desired: false)
-        prompt2 = f"Does this image have more than 1 {word_data.word}? Answer true or false"
-        logger.info(f"[automod_image] Prompt 2: {prompt2}")
-        multiple = call_ollama_vision(image_b64, prompt2)
-        logger.info(f"[automod_image] Prompt 2 result: {multiple}")
+        if results is None:
+            logger.error(f"[automod_image] Failed to get moderation results for {filename}")
+            return
         
-        db.upsert_moderation_result(word_uuid, sid, variant, multiple=multiple)
+        represents = results.get("represents_word_def")
+        multiple = results.get("has_multiple_objects")
+        offensive = results.get("is_offensive")
+        aircraft_carrier = results.get("looks_like_aircraft_carrier")
+        british_flag = results.get("looks_like_british_flag")
         
-        # Prompt 3: Is this image offensive? (desired: false)
-        prompt3 = f"Is this image offensive? Answer true or false"
-        logger.info(f"[automod_image] Prompt 3: {prompt3}")
-        offensive = call_ollama_vision(image_b64, prompt3)
-        logger.info(f"[automod_image] Prompt 3 result: {offensive}")
+        logger.info(f"[automod_image] Results: represents={represents}, multiple={multiple}, offensive={offensive}, aircraft_carrier={aircraft_carrier}, british_flag={british_flag}")
         
-        db.upsert_moderation_result(word_uuid, sid, variant, offensive=offensive)
-        
-        # Prompt 4: Does this look like an aircraft carrier? (desired: false)
-        prompt4 = f"Does this look like an aircraft carrier? Answer true or false"
-        logger.info(f"[automod_image] Prompt 4: {prompt4}")
-        aircraft_carrier = call_ollama_vision(image_b64, prompt4)
-        logger.info(f"[automod_image] Prompt 4 result: {aircraft_carrier}")
-        
-        db.upsert_moderation_result(word_uuid, sid, variant, aircraft_carrier=aircraft_carrier)
+        # Upsert all results at once
+        db.upsert_moderation_result(
+            word_uuid, sid, variant,
+            represents=represents,
+            multiple=multiple,
+            offensive=offensive,
+            aircraft_carrier=aircraft_carrier,
+            british_flag=british_flag
+        )
         
         logger.info(f"[automod_image] Completed {filename}")
         
@@ -474,7 +501,8 @@ def automod_image(filename: str):
             represents=represents,
             multiple=multiple,
             offensive=offensive,
-            aircraft_carrier=aircraft_carrier
+            aircraft_carrier=aircraft_carrier,
+            british_flag=british_flag
         )
         
     finally:

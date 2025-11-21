@@ -164,12 +164,40 @@
     background: #ffffff;
   }
   
-  h1 {
-    color: #000000;
+  .moderation-results {
+    display: flex;
+    gap: 10px;
+    margin: 10px 0;
+    flex-wrap: wrap;
   }
   
-  p {
-    color: #000000;
+  .moderation-result {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 13px;
+    border: 1px solid #ddd;
+  }
+  
+  .moderation-result .icon {
+    font-size: 16px;
+  }
+  
+  .result-desired {
+    background: #d4edda;
+    border-color: #198754;
+  }
+  
+  .result-undesired {
+    background: #f8d7da;
+    border-color: #dc3545;
+  }
+  
+  .result-pending {
+    background: #e9ecef;
+    border-color: #6c757d;
   }
 </style>
 {% endblock %}
@@ -425,6 +453,26 @@
         }
       }
       
+      function getModerationIcon(promptNum, value, desiredValue) {
+        if (value === null || value === undefined) {
+          // Pending
+          return `<div class="moderation-result result-pending">
+            <span class="icon">⏳</span>
+            <span>Q${promptNum}: Pending</span>
+          </div>`;
+        }
+        
+        const isDesired = (value === desiredValue);
+        const icon = isDesired ? '✅' : '❌';
+        const cssClass = isDesired ? 'result-desired' : 'result-undesired';
+        const valueText = value ? 'True' : 'False';
+        
+        return `<div class="moderation-result ${cssClass}">
+          <span class="icon">${icon}</span>
+          <span>Q${promptNum}: ${valueText}</span>
+        </div>`;
+      }
+      
       function createDefinitionItem(def) {
         const article = document.createElement('article');
         article.className = 'definition-item';
@@ -441,11 +489,21 @@
         const leftImg = (def.images || []).find(fn => /_0\.(png|jpg|heic)$/i.test(fn));
         const rightImg = (def.images || []).find(fn => /_1\.(png|jpg|heic)$/i.test(fn));
 
+        const leftModeration = leftImg && def.moderation_results[leftImg] ? def.moderation_results[leftImg] : {};
+        const rightModeration = rightImg && def.moderation_results[rightImg] ? def.moderation_results[rightImg] : {};
+
         const leftHtml = leftImg ? `
           <div class="imgwrap" data-filename="${escapeHtml(leftImg)}" onclick="toggleImageSize(this)">
             <img src="/moderator/asset/${encodeURIComponent(leftImg)}" 
                  alt="${escapeHtml(leftImg)}" 
                  title="Click to expand/collapse"/>
+          </div>
+          <div class="moderation-results">
+            ${getModerationIcon(1, leftModeration.represents_word_def, true)}
+            ${getModerationIcon(2, leftModeration.has_multiple_objects, false)}
+            ${getModerationIcon(3, leftModeration.is_offensive, false)}
+            ${getModerationIcon(4, leftModeration.looks_like_aircraft_carrier, false)}
+            ${getModerationIcon(5, leftModeration.looks_like_british_flag, false)}
           </div>
         ` : '<div class="text-muted small">No _0 image</div>';
 
@@ -454,6 +512,13 @@
             <img src="/moderator/asset/${encodeURIComponent(rightImg)}" 
                  alt="${escapeHtml(rightImg)}" 
                  title="Click to expand/collapse"/>
+          </div>
+          <div class="moderation-results">
+            ${getModerationIcon(1, rightModeration.represents_word_def, true)}
+            ${getModerationIcon(2, rightModeration.has_multiple_objects, false)}
+            ${getModerationIcon(3, rightModeration.is_offensive, false)}
+            ${getModerationIcon(4, rightModeration.looks_like_aircraft_carrier, false)}
+            ${getModerationIcon(5, rightModeration.looks_like_british_flag, false)}
           </div>
         ` : '<div class="text-muted small">No _1 image</div>';
 
@@ -502,12 +567,6 @@
         `;
         
         return article;
-      }
-      
-      function escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
       }
       
       function escapeHtml(text) {

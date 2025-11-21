@@ -306,6 +306,10 @@ def collect_rows_with_images(asset_dir: str, starting_letter: str = None, level:
         lookup_start = time.time() if DEBUG_TIMING else None
         lookup_count = 0
         image_found_count = 0
+        
+        # Collect all uuid/sid combinations that have images for batch moderation lookup
+        moderation_queries = []
+        
         for r in results:
             lookup_count += 1
             # Pass asset_dir for filesystem fallback
@@ -313,6 +317,16 @@ def collect_rows_with_images(asset_dir: str, starting_letter: str = None, level:
             if images:
                 image_found_count += 1
                 flags = Flags.from_int(r['flags'])
+                
+                # Parse images to collect moderation query params
+                for img_filename in images:
+                    # Extract uuid, sid, variant from filename like "image_uuid_sid_variant.ext"
+                    base_name = Path(img_filename).name
+                    match = re.match(r"^image_([0-9a-fA-F\-]+)_(\d+)_(\d+)\.(?:png|jpg|heic)$", base_name)
+                    if match:
+                        img_uuid, img_sid, img_variant = match.groups()
+                        moderation_queries.append((img_uuid, int(img_sid), int(img_variant)))
+                
                 rows.append(
                     {
                         "uuid": r['uuid'],
@@ -328,8 +342,56 @@ def collect_rows_with_images(asset_dir: str, starting_letter: str = None, level:
                         },
                         "definition": r['definition'],
                         "images": images,
+                        "moderation_results": {}  # Will be populated below
                     }
                 )
+        
+        # Batch fetch moderation results
+        if moderation_queries:
+            moderation_results = {}
+            try:
+                # Build query for all moderation results at once
+                placeholders = ','.join(['(%s,%s,%s)'] * len(moderation_queries))
+                query_params = []
+                for uuid_val, sid_val, variant_val in moderation_queries:
+                    query_params.extend([uuid_val, sid_val, variant_val])
+                
+                mod_rows = db.execute_fetchall(
+                    f"""SELECT word_uuid, sid, variant, represents_word_def, has_multiple_objects, 
+                               is_offensive, looks_like_aircraft_carrier, looks_like_british_flag, image_score, analyzed_at
+                        FROM moderation_results 
+                        WHERE (word_uuid, sid, variant) IN ({placeholders})""",
+                    query_params
+                )
+                
+                # Organize by (uuid, sid, variant) key
+                for mod_row in mod_rows:
+                    key = (mod_row['word_uuid'], mod_row['sid'], mod_row['variant'])
+                    moderation_results[key] = {
+                        'represents_word_def': mod_row['represents_word_def'],
+                        'has_multiple_objects': mod_row['has_multiple_objects'],
+                        'is_offensive': mod_row['is_offensive'],
+                        'looks_like_aircraft_carrier': mod_row['looks_like_aircraft_carrier'],
+                        'looks_like_british_flag': mod_row['looks_like_british_flag'],
+                        'image_score': mod_row['image_score'],
+                        'analyzed_at': mod_row['analyzed_at'].isoformat() if mod_row['analyzed_at'] else None
+                    }
+            except Exception as e:
+                print(f"[MODERATOR DEBUG] Error fetching moderation results: {e}")
+                moderation_results = {}
+            
+            # Assign moderation results to each row's images
+            for row in rows:
+                row_moderation = {}
+                for img_filename in row['images']:
+                    base_name = Path(img_filename).name
+                    match = re.match(r"^image_([0-9a-fA-F\-]+)_(\d+)_(\d+)\.(?:png|jpg|heic)$", base_name)
+                    if match:
+                        img_uuid, img_sid, img_variant = match.groups()
+                        key = (img_uuid, int(img_sid), int(img_variant))
+                        row_moderation[img_filename] = moderation_results.get(key, {})
+                row['moderation_results'] = row_moderation
+        
         if DEBUG_TIMING:
             lookup_time = time.time() - lookup_start
             total_time = time.time() - overall_start

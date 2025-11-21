@@ -67,6 +67,14 @@ POSTGRES_SCHEMA = [
         has_multiple_objects BOOLEAN,
         is_offensive BOOLEAN,
         looks_like_aircraft_carrier BOOLEAN,
+        looks_like_british_flag BOOLEAN,
+        image_score INTEGER GENERATED ALWAYS AS (
+            CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
+            CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
+            CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
+            CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
+            CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
+        ) STORED,
         analyzed_at TIMESTAMP DEFAULT NOW(),
         PRIMARY KEY (word_uuid, sid, variant),
         FOREIGN KEY (word_uuid) REFERENCES words(uuid) ON DELETE CASCADE
@@ -113,6 +121,81 @@ class PostgresDictionary:
                     cursor.execute(stmt)
                 # Add new columns to existing tables if needed
                 cursor.execute("ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS looks_like_aircraft_carrier BOOLEAN")
+                cursor.execute("ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS looks_like_british_flag BOOLEAN")
+                
+                # Handle image_score column - check if it exists and what type it is
+                cursor.execute("""
+                    SELECT column_name, data_type, is_generated, generation_expression 
+                    FROM information_schema.columns 
+                    WHERE table_name = 'moderation_results' AND column_name = 'image_score'
+                """)
+                result = cursor.fetchone()
+                
+                if result:
+                    column_name, data_type, is_generated, generation_expression = result
+                    if is_generated == 'ALWAYS':
+                        # Already a generated column, nothing to do
+                        self.logger.debug("[_ensure_schema] image_score is already a generated column")
+                    else:
+                        # It's a regular INTEGER column, need to convert it
+                        self.logger.info("[_ensure_schema] Converting image_score to generated column")
+                        try:
+                            # First, try to alter it directly (works if no conflicting data)
+                            cursor.execute("""
+                                ALTER TABLE moderation_results 
+                                ALTER COLUMN image_score SET GENERATED ALWAYS AS (
+                                    CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
+                                    CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
+                                    CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
+                                    CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
+                                    CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
+                                ) STORED
+                            """)
+                        except Exception as e:
+                            # If direct ALTER fails, we need to recreate the column
+                            self.logger.warning(f"[_ensure_schema] Direct ALTER failed: {e}, recreating column")
+                            # Drop and recreate in separate transactions to avoid aborted transaction
+                            conn.commit()  # Commit what we have so far
+                            
+                            # Use separate connection for the column recreation
+                            temp_conn = self._get_connection()
+                            try:
+                                with temp_conn.cursor() as temp_cursor:
+                                    temp_cursor.execute("ALTER TABLE moderation_results DROP COLUMN IF EXISTS image_score")
+                                    temp_cursor.execute("""
+                                        ALTER TABLE moderation_results 
+                                        ADD COLUMN image_score INTEGER GENERATED ALWAYS AS (
+                                            CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
+                                            CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
+                                            CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
+                                            CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
+                                            CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
+                                        ) STORED
+                                    """)
+                                    temp_conn.commit()
+                            except Exception as e2:
+                                self.logger.error(f"[_ensure_schema] Failed to recreate image_score: {e2}")
+                                # As last resort, add as regular INTEGER
+                                temp_conn.rollback()
+                                with temp_conn.cursor() as temp_cursor:
+                                    temp_cursor.execute("ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS image_score INTEGER")
+                                    temp_conn.commit()
+                            finally:
+                                temp_conn.close()
+                else:
+                    # Column doesn't exist, add it as generated
+                    self.logger.debug("[_ensure_schema] Adding image_score as generated column")
+                    cursor.execute("""
+                        ALTER TABLE moderation_results 
+                        ADD COLUMN image_score INTEGER GENERATED ALWAYS AS (
+                            CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
+                            CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
+                            CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
+                            CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
+                            CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
+                        ) STORED
+                    """)
+                
                 conn.commit()
         finally:
             conn.close()
@@ -702,7 +785,8 @@ class PostgresDictionary:
         represents: Optional[bool] = None,
         multiple: Optional[bool] = None,
         offensive: Optional[bool] = None,
-        aircraft_carrier: Optional[bool] = None
+        aircraft_carrier: Optional[bool] = None,
+        british_flag: Optional[bool] = None
     ):
         """
         Insert or update moderation result for an image.
@@ -716,23 +800,25 @@ class PostgresDictionary:
             multiple: Does image have multiple objects?
             offensive: Is image offensive?
             aircraft_carrier: Does this look like an aircraft carrier?
+            british_flag: Does this look like a British flag?
         """
         conn = self._get_connection()
         try:
             with conn.cursor() as cursor:
                 cursor.execute(
                     """INSERT INTO moderation_results 
-                       (word_uuid, sid, variant, represents_word_def, has_multiple_objects, is_offensive, looks_like_aircraft_carrier, analyzed_at)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+                       (word_uuid, sid, variant, represents_word_def, has_multiple_objects, is_offensive, looks_like_aircraft_carrier, looks_like_british_flag, analyzed_at)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
                        ON CONFLICT (word_uuid, sid, variant) 
                        DO UPDATE SET 
                            represents_word_def = COALESCE(%s, moderation_results.represents_word_def),
                            has_multiple_objects = COALESCE(%s, moderation_results.has_multiple_objects),
                            is_offensive = COALESCE(%s, moderation_results.is_offensive),
                            looks_like_aircraft_carrier = COALESCE(%s, moderation_results.looks_like_aircraft_carrier),
+                           looks_like_british_flag = COALESCE(%s, moderation_results.looks_like_british_flag),
                            analyzed_at = NOW()""",
-                    (word_uuid, sid, variant, represents, multiple, offensive, aircraft_carrier,
-                     represents, multiple, offensive, aircraft_carrier)
+                    (word_uuid, sid, variant, represents, multiple, offensive, aircraft_carrier, british_flag,
+                     represents, multiple, offensive, aircraft_carrier, british_flag)
                 )
                 conn.commit()
         except Exception as e:
@@ -761,6 +847,8 @@ class PostgresDictionary:
                    mr.has_multiple_objects,
                    mr.is_offensive,
                    mr.looks_like_aircraft_carrier,
+                   mr.looks_like_british_flag,
+                   mr.image_score,
                    mr.analyzed_at,
                    w.word,
                    w.functional_label,
@@ -790,6 +878,8 @@ class PostgresDictionary:
                 'has_multiple_objects': row['has_multiple_objects'],
                 'is_offensive': row['is_offensive'],
                 'looks_like_aircraft_carrier': row['looks_like_aircraft_carrier'],
+                'looks_like_british_flag': row['looks_like_british_flag'],
+                'image_score': row['image_score'],
                 'analyzed_at': row['analyzed_at'].isoformat() if row['analyzed_at'] else None
             })
         
