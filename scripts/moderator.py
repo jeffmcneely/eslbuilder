@@ -291,7 +291,7 @@ def collect_rows_with_images(asset_dir: str, starting_letter: str = None, level:
     from libs.dictionary import Dictionary
     from libs.sqlite_dictionary import Flags
 
-    db = Dictionary()
+    db = Dictionary
     rows: List[Dict] = []
     try:
         # Pass function_label and level to DB query if provided
@@ -391,6 +391,22 @@ def collect_rows_with_images(asset_dir: str, starting_letter: str = None, level:
                         key = (img_uuid, int(img_sid), int(img_variant))
                         row_moderation[img_filename] = moderation_results.get(key, {})
                 row['moderation_results'] = row_moderation
+            
+            # Filter images by min_score and remove rows with no qualifying images
+            filtered_rows = []
+            for row in rows:
+                filtered_images = []
+                for img_filename in row['images']:
+                    mod_result = row['moderation_results'].get(img_filename, {})
+                    image_score = mod_result.get('image_score')
+                    if image_score is not None and image_score >= min_score:
+                        filtered_images.append(img_filename)
+                if filtered_images:
+                    row['images'] = filtered_images
+                    # Also filter moderation_results to only include filtered images
+                    row['moderation_results'] = {img: row['moderation_results'][img] for img in filtered_images}
+                    filtered_rows.append(row)
+            rows = filtered_rows
         
         if DEBUG_TIMING:
             lookup_time = time.time() - lookup_start
