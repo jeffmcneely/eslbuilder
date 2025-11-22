@@ -673,23 +673,23 @@ def generate_all_assets(
     logger.info(f"[CELERY DEBUG] Output directory exists: {Path(output_dir).exists()}")
     logger.info(f"[CELERY DEBUG] Absolute output path: {Path(output_dir).resolve()}")
     
-    # Load existing filenames once at the start
-    logger.info("Scanning output directory for existing assets...")
-    existing_files = set()
+    # Load existing filenames from Redis cache
+    logger.info("Loading existing assets from Redis cache...")
     try:
+        scan_asset_directory_to_redis(output_dir)
+        existing_files = get_cached_assets()
+        logger.info(f"Found {len(existing_files)} existing asset files in cache")
+    except Exception as e:
+        logger.warning(f"Error loading from Redis cache: {e}, falling back to directory scan")
+        existing_files = set()
         if os.path.exists(output_dir):
             existing_files = {f for f in os.listdir(output_dir) if os.path.isfile(os.path.join(output_dir, f))}
-            logger.info(f"Found {len(existing_files)} existing asset files")
             # Also scan for story audio files in audio subdirectory if it exists
             audio_dir = os.path.join(output_dir, "audio")
             if os.path.exists(audio_dir):
                 for f in os.listdir(audio_dir):
                     if f.startswith("story_") and os.path.isfile(os.path.join(audio_dir, f)):
                         existing_files.add(f)
-        else:
-            logger.info("Output directory does not exist yet, no existing files")
-    except Exception as e:
-        logger.warning(f"Error scanning output directory: {e}")
     
     results = []
     tasks_queued = 0
@@ -882,8 +882,12 @@ def package_asset_group(
             shortdef_pattern = os.path.join(hires_audio_dir, f"shortdef_{letter}*.aac")
             shortdef_files = glob.glob(shortdef_pattern)
             
-            files_to_process.extend([("audio", f) for f in word_files + shortdef_files])
-            logger.info(f"Found {len(word_files)} word audio files, {len(shortdef_files)} shortdef audio files")
+            # Pattern: story_{uuid}_{paragraph_id}.aac where uuid starts with letter
+            story_pattern = os.path.join(hires_audio_dir, f"story_{letter}*.aac")
+            story_files = glob.glob(story_pattern)
+            
+            files_to_process.extend([("audio", f) for f in word_files + shortdef_files + story_files])
+            logger.info(f"Found {len(word_files)} word audio files, {len(shortdef_files)} shortdef audio files, {len(story_files)} story audio files")
         
         # Find image files in image/ that start with letter
         if os.path.exists(hires_image_dir):
@@ -934,7 +938,7 @@ def package_asset_group(
                         logger.warning(f"Failed to parse word audio filename: {filename}")
                         results["audio_failed"] += 1
                         continue
-                else:
+                elif filename.startswith("shortdef_"):
                     # Accept both shortdef_{uuid}_{def_id}_{variant}.aac and shortdef_{uuid}_{id}.aac
                     match = re.match(r"shortdef_([a-f0-9-]+)_(\d+)_(\d+)\.aac", filename)
                     if match:
@@ -954,6 +958,22 @@ def package_asset_group(
                             logger.warning(f"Failed to parse shortdef audio filename: {filename}")
                             results["audio_failed"] += 1
                             continue
+                elif filename.startswith("story_"):
+                    # story_{uuid}_{paragraph_id}.aac
+                    match = re.match(r"story_([a-f0-9-]+)_(\d+)\.aac", filename)
+                    if match:
+                        uuid = match.group(1)
+                        assetgroup = "story"
+                        defn_id = int(match.group(2))  # paragraph_id
+                        variant = 0  # stories don't have variants
+                    else:
+                        logger.warning(f"Failed to parse story audio filename: {filename}")
+                        results["audio_failed"] += 1
+                        continue
+                else:
+                    logger.warning(f"Unknown audio filename pattern: {filename}")
+                    results["audio_failed"] += 1
+                    continue
                 
                 # Call encode_and_package_audio
                 logger.debug(f"Encoding audio: {filepath}")
@@ -1973,4 +1993,4 @@ def rename_image_variant(self, asset_dir: str, uuid: str, def_id: int) -> Dict:
 celery_app = app
 
 # Import automod tasks for Celery worker discovery
-from scripts import automod
+from scripts.moderator import get_cached_assets, scan_asset_directory_to_redis
