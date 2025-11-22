@@ -210,9 +210,12 @@
     <button class="btn btn-primary mb-3" data-bs-toggle="modal" data-bs-target="#automodModal">
       🤖 Start Automoderator
     </button>
-        <a href="/automod" class="btn btn-sm btn-info ms-2" title="View automated moderation dashboard">
+        <a href="/automod" class="btn btn-primary ms-2" title="View automated moderation dashboard">
           📊 Automod Dashboard
         </a>
+        <button class="btn btn-danger ms-2" onclick="resetAutomod()" title="Delete all moderation results">
+          🔄 Reset Automod
+        </button>
     
     <p>Review generated definition images and remove any that are inappropriate or incorrect. Click an image to expand/collapse.</p>
 
@@ -230,7 +233,8 @@
           <button class="btn btn-sm btn-outline-success" onclick="filterByFunctionLabel('adjective', event)">Adjective</button>
           <button class="btn btn-sm btn-outline-success" onclick="filterByFunctionLabel('adverb', event)">Adverb</button>
         </div>
-        <span class="ms-4"><strong>CEFR level:</strong></span>
+        <span class="ms-4"><strong>Min Score:</strong></span>
+        <input type="number" id="min-score-input" value="5" min="0" max="10" step="1" class="form-control d-inline-block ms-2" style="width: 80px;">
         <div id="level-buttons" class="ms-2 btn-group" role="group">
           <button class="btn btn-sm btn-outline-warning" onclick="filterByLevel('a1', event)">A1</button>
           <button class="btn btn-sm btn-outline-warning" onclick="filterByLevel('a2', event)">A2</button>
@@ -286,6 +290,20 @@
       <!-- Definitions will be populated via AJAX -->
     </div>
 
+    <!-- Pagination controls -->
+    <div id="pagination-controls" class="d-flex justify-content-center mt-3" style="display: none;">
+      <nav aria-label="Definitions pagination">
+        <ul class="pagination">
+          <li class="page-item" id="prev-page">
+            <a class="page-link" href="#" onclick="changePage(currentPage - 1)">Previous</a>
+          </li>
+          <li class="page-item" id="next-page">
+            <a class="page-link" href="#" onclick="changePage(currentPage + 1)">Next</a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+
     <!-- Automoderator Modal -->
     <div class="modal fade" id="automodModal" tabindex="-1" aria-labelledby="automodModalLabel" aria-hidden="true">
       <div class="modal-dialog">
@@ -321,9 +339,19 @@
   let currentLetter = null;
   let currentFunctionLabel = null;
   let currentLevel = null;
+  let currentMinScore = 5;
+  let currentPage = 1;
+  let totalPages = 1;
+      
+      // Utility function to escape HTML
+      function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+      }
       
       // Fetch and display definitions via AJAX
-      async function loadDefinitions(letter = null, level = null, functionLabel = null) {
+      async function loadDefinitions(letter = null, level = null, functionLabel = null, minScore = 5, page = 1) {
         try {
           document.getElementById('loading').style.display = 'block';
           document.getElementById('no-filter-message').style.display = 'none';
@@ -333,6 +361,8 @@
           if (letter) params.push(`letter=${encodeURIComponent(letter)}`);
           if (level) params.push(`level=${encodeURIComponent(level)}`);
           if (functionLabel) params.push(`function_label=${encodeURIComponent(functionLabel)}`);
+          if (minScore !== 5) params.push(`min_score=${encodeURIComponent(minScore)}`);
+          if (page !== 1) params.push(`page=${encodeURIComponent(page)}`);
           if (params.length > 0) url += '?' + params.join('&');
           const response = await fetch(url);
           const data = await response.json();
@@ -340,14 +370,23 @@
           const listContainer = document.getElementById('definitions-list');
           listContainer.style.display = 'block';
           listContainer.innerHTML = '';
+          
+          // Update pagination state
+          currentPage = data.current_page || 1;
+          totalPages = data.total_pages || 1;
+          
           if (!data.definitions || data.definitions.length === 0) {
             listContainer.innerHTML = '<div class="alert alert-info">No definitions with images found for this filter.</div>';
+            updatePaginationControls();
             return;
           }
+          
           data.definitions.forEach(def => {
             const item = createDefinitionItem(def);
             listContainer.appendChild(item);
           });
+          
+          updatePaginationControls();
         } catch (error) {
           console.error('Error loading definitions:', error);
           document.getElementById('loading').innerHTML = 
@@ -357,6 +396,7 @@
       
       function filterByLetter(letter) {
         currentLetter = letter;
+        currentPage = 1; // Reset to first page
         // Update button states
         document.querySelectorAll('#letter-buttons .btn').forEach(btn => {
           btn.classList.remove('active', 'btn-primary');
@@ -364,11 +404,12 @@
         });
         event.target.classList.remove('btn-outline-primary');
         event.target.classList.add('active', 'btn-primary');
-        loadDefinitions(currentLetter, currentLevel, currentFunctionLabel);
+        loadDefinitions(currentLetter, currentLevel, currentFunctionLabel, currentMinScore, currentPage);
       }
 
       function filterByFunctionLabel(label, event) {
         currentFunctionLabel = label;
+        currentPage = 1; // Reset to first page
         // Update button states
         document.querySelectorAll('#function-label-buttons .btn').forEach(btn => {
           btn.classList.remove('active', 'btn-success');
@@ -378,11 +419,12 @@
           event.target.classList.remove('btn-outline-success');
           event.target.classList.add('active', 'btn-success');
         }
-        loadDefinitions(currentLetter, currentLevel, currentFunctionLabel);
+        loadDefinitions(currentLetter, currentLevel, currentFunctionLabel, currentMinScore, currentPage);
       }
       
       function filterByLevel(level, event) {
         currentLevel = level;
+        currentPage = 1; // Reset to first page
         // Update button states
         document.querySelectorAll('#level-buttons .btn').forEach(btn => {
           btn.classList.remove('active', 'btn-warning');
@@ -392,13 +434,15 @@
           event.target.classList.remove('btn-outline-warning');
           event.target.classList.add('active', 'btn-warning');
         }
-        loadDefinitions(currentLetter, currentLevel, currentFunctionLabel);
+        loadDefinitions(currentLetter, currentLevel, currentFunctionLabel, currentMinScore, currentPage);
       }
       
       function clearFilter() {
         currentLetter = null;
         currentFunctionLabel = null;
         currentLevel = null;
+        currentMinScore = 5;
+        currentPage = 1;
         // Update button states
         document.querySelectorAll('#letter-buttons .btn').forEach(btn => {
           btn.classList.remove('active', 'btn-primary');
@@ -412,10 +456,12 @@
           btn.classList.remove('active', 'btn-warning');
           btn.classList.add('btn-outline-warning');
         });
+        document.getElementById('min-score-input').value = '5';
         // Show no filter message
         document.getElementById('loading').style.display = 'none';
         document.getElementById('definitions-list').style.display = 'none';
         document.getElementById('no-filter-message').style.display = 'block';
+        updatePaginationControls();
       }
       
       async function refreshCache() {
@@ -434,7 +480,7 @@
             }, 2000);
             // Reload current view if a letter is selected
             if (currentLetter) {
-              loadDefinitions(currentLetter, currentLevel, currentFunctionLabel);
+              loadDefinitions(currentLetter, currentLevel, currentFunctionLabel, currentMinScore);
             }
           } else {
             btn.innerHTML = '❌ Failed';
@@ -569,10 +615,41 @@
         return article;
       }
       
-      function escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
+      function updatePaginationControls() {
+        const controls = document.getElementById('pagination-controls');
+        if (totalPages <= 1) {
+          controls.style.display = 'none';
+          return;
+        }
+        
+        controls.style.display = 'block';
+        
+        // Update Previous button
+        const prevBtn = document.getElementById('prev-page');
+        if (currentPage <= 1) {
+          prevBtn.classList.add('disabled');
+        } else {
+          prevBtn.classList.remove('disabled');
+        }
+        
+        // Update Next button
+        const nextBtn = document.getElementById('next-page');
+        if (currentPage >= totalPages) {
+          nextBtn.classList.add('disabled');
+        } else {
+          nextBtn.classList.remove('disabled');
+        }
+        
+        // Update page info (optional: add page numbers)
+        // For now, just show prev/next
+      }
+      
+      function changePage(page) {
+        if (page < 1 || page > totalPages) return;
+        currentPage = page;
+        loadDefinitions(currentLetter, currentLevel, currentFunctionLabel, currentMinScore, currentPage);
+        // Scroll to top of definitions
+        document.getElementById('definitions-list').scrollIntoView({ behavior: 'smooth' });
       }
       
       function toggleImageSize(imgwrap) {
@@ -636,6 +713,15 @@
       // Don't load definitions on page load - wait for letter selection
       // document.addEventListener('DOMContentLoaded', loadDefinitions);
       
+      // Event listener for min score input
+      document.getElementById('min-score-input').addEventListener('change', function() {
+        currentMinScore = parseInt(this.value) || 5;
+        currentPage = 1; // Reset to first page
+        if (currentLetter) {
+          loadDefinitions(currentLetter, currentLevel, currentFunctionLabel, currentMinScore, currentPage);
+        }
+      });
+      
       // Automoderator functions
       async function startAutomod() {
         const maxImages = parseInt(document.getElementById('automod-max-images').value) || 0;
@@ -662,6 +748,36 @@
         } catch (error) {
           console.error('Error starting automoderator:', error);
           alert('Error starting automoderator: ' + error.message);
+        }
+      }
+      
+      async function resetAutomod() {
+        if (!confirm('Are you sure you want to delete all moderation results? This action cannot be undone.')) {
+          return;
+        }
+        
+        try {
+          const response = await fetch('/moderator/api/automod/reset', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json'
+            }
+          });
+          
+          const data = await response.json();
+          
+          if (data.ok) {
+            alert(`Successfully deleted ${data.deleted_count} moderation results.`);
+            // Optionally refresh the page or reload definitions if needed
+            if (currentLetter) {
+              loadDefinitions(currentLetter, currentLevel, currentFunctionLabel, currentMinScore, currentPage);
+            }
+          } else {
+            alert('Failed to reset automoderation: ' + (data.error || 'Unknown error'));
+          }
+        } catch (error) {
+          console.error('Error resetting automoderation:', error);
+          alert('Error resetting automoderation: ' + error.message);
         }
       }
     </script>

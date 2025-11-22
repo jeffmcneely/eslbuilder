@@ -399,7 +399,7 @@ class SQLiteDictionary:
             print(f"[get_words_by_level] Exception: {e}")
             return []
 
-    def get_all_definitions_with_words(self, limit: Optional[int] = None, starting_letter: Optional[str] = None, level: Optional[str] = None, function_label: Optional[str] = None) -> List[dict]:
+    def get_all_definitions_with_words(self, limit: Optional[int] = None, offset: Optional[int] = None, starting_letter: Optional[str] = None, level: Optional[str] = None, function_label: Optional[str] = None) -> List[dict]:
         """
         Get all definitions with their word data in a single optimized query.
         
@@ -408,6 +408,7 @@ class SQLiteDictionary:
         
         Args:
             limit: Maximum number of rows to return
+            offset: Number of rows to skip
             starting_letter: Filter by starting letter (a-z) or '-' for non-alphabetic
             level: Filter by CEFR level (e.g., 'A1', 'A2', 'B1', 'B2', 'C1', 'C2')
             function_label: Filter by function label (e.g., noun, verb, adjective, adverb)
@@ -452,12 +453,64 @@ class SQLiteDictionary:
             
             if limit:
                 query += f" LIMIT {limit}"
+            if offset:
+                query += f" OFFSET {offset}"
             
             cursor.execute(query, params)
             return cursor.fetchall()
         except Exception as e:
             print(f"[get_all_definitions_with_words] Exception: {e}")
             return []
+
+    def count_definitions_with_words(self, starting_letter: Optional[str] = None, level: Optional[str] = None, function_label: Optional[str] = None) -> int:
+        """
+        Count definitions with their word data matching the given filters.
+        
+        Args:
+            starting_letter: Filter by starting letter (a-z) or '-' for non-alphabetic
+            level: Filter by CEFR level (e.g., 'A1', 'A2', 'B1', 'B2', 'C1', 'C2')
+            function_label: Filter by function label (e.g., noun, verb, adjective, adverb)
+        
+        Returns:
+            Count of matching definitions
+        """
+        try:
+            cursor = self.connection.cursor()
+            query = """
+                SELECT COUNT(*) as count
+                FROM words w
+                INNER JOIN shortdef s ON w.uuid = s.uuid
+            """
+            
+            params = []
+            conditions = []
+            
+            if starting_letter:
+                if starting_letter == '-':
+                    # Non-alphabetic: use GLOB for SQLite
+                    conditions.append("LOWER(SUBSTR(w.word, 1, 1)) NOT GLOB '[a-z]'")
+                else:
+                    # Specific letter
+                    conditions.append("LOWER(SUBSTR(w.word, 1, 1)) = ?")
+                    params.append(starting_letter.lower())
+            
+            if level:
+                conditions.append("w.level = ?")
+                params.append(level)
+
+            if function_label:
+                conditions.append("w.functional_label = ?")
+                params.append(function_label)
+            
+            if conditions:
+                query += " WHERE " + " AND ".join(conditions)
+            
+            cursor.execute(query, params)
+            row = cursor.fetchone()
+            return row["count"] if row else 0
+        except Exception as e:
+            print(f"[count_definitions_with_words] Exception: {e}")
+            return 0
 
     def get_word_count(self) -> int:
         try:

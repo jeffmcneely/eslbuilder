@@ -3,7 +3,7 @@ import re
 import time
 import json
 from pathlib import Path
-from typing import List, Dict, Set
+from typing import List, Dict, Set, Any
 
 from dotenv import load_dotenv
 from flask import Blueprint, Flask, jsonify, url_for, send_from_directory, render_template, abort, current_app
@@ -97,21 +97,27 @@ def get_redis_client():
     return redis_client
 
 # Redis key for the image cache
-REDIS_IMAGES_KEY = "moderator:images:all"
+REDIS_ASSETS_KEY = "moderator:assets:all"
 
 # Allowed image extensions and safe filename pattern
 ALLOWED_EXTS = {".png", ".jpg", ".heic"}
 SAFE_IMAGE_RE = re.compile(r"^image_[0-9a-fA-F\-]+_\d+(?:_\d+)?\.(?:png|jpg|heic)$")
+
+# Allowed audio extensions and safe filename patterns
+ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".ogg", ".aac"}
+SAFE_WORD_AUDIO_RE = re.compile(r"^word_[0-9a-fA-F\-]+_0\.(?:mp3|wav|m4a|ogg|aac)$")
+SAFE_DEF_AUDIO_RE = re.compile(r"^shortdef_[0-9a-fA-F\-]+_\d+\.(?:mp3|wav|m4a|ogg|aac)$")
+SAFE_STORY_AUDIO_RE = re.compile(r"^story_[0-9a-fA-F\-]+_\d+\.(?:mp3|wav|m4a|ogg|aac)$")
 
 # Blueprint used by the main Flask app
 moderator_bp = Blueprint("moderator", __name__, template_folder="templates")
 
 
 def scan_asset_directory_to_redis(asset_dir: str) -> int:
-    """Scan asset directory and populate Redis cache with all image filenames.
+    """Scan asset directory and populate Redis cache with all asset filenames (images and audio).
     
     Returns:
-        Number of image files found and cached
+        Number of asset files found and cached
     """
     t0 = time.time() if DEBUG_TIMING else None
     
@@ -133,17 +139,20 @@ def scan_asset_directory_to_redis(asset_dir: str) -> int:
     
     logger.debug(f"[MODERATOR DEBUG] scan_asset_directory_to_redis: Directory exists, starting file scan")
     
-    # Find all image files matching the pattern (recursively scan subdirectories)
-    image_files = set()
+    # Find all asset files matching the pattern (recursively scan subdirectories)
+    asset_files = set()
     try:
         logger.debug(f"[MODERATOR DEBUG] scan_asset_directory_to_redis: Scanning all files with rglob('*')")
-        for img_path in p.rglob("*"):
-            if SAFE_IMAGE_RE.match(img_path.name):
+        for asset_path in p.rglob("*"):
+            if (SAFE_IMAGE_RE.match(asset_path.name) or 
+                SAFE_WORD_AUDIO_RE.match(asset_path.name) or 
+                SAFE_DEF_AUDIO_RE.match(asset_path.name) or
+                SAFE_STORY_AUDIO_RE.match(asset_path.name)):
                 # Store relative path from asset_dir to support subdirectories
-                rel_path = str(img_path.relative_to(p))
-                image_files.add(rel_path)
+                rel_path = str(asset_path.relative_to(p))
+                asset_files.add(rel_path)
         
-        logger.debug(f"[MODERATOR DEBUG] scan_asset_directory_to_redis: File scanning complete, found {len(image_files)} total image files")
+        logger.debug(f"[MODERATOR DEBUG] scan_asset_directory_to_redis: File scanning complete, found {len(asset_files)} total asset files")
         
     except Exception as e:
         logger.error(f"[MODERATOR ERROR] scan_asset_directory_to_redis: Exception during asset directory scan: {e}")
@@ -152,20 +161,20 @@ def scan_asset_directory_to_redis(asset_dir: str) -> int:
             logger.debug(f"[MODERATOR DEBUG] scan_asset_directory_to_redis: Scan traceback: {traceback.format_exc()}")
         return 0
     
-    logger.debug(f"[MODERATOR DEBUG] scan_asset_directory_to_redis: Preparing to populate Redis cache with {len(image_files)} files")
+    logger.debug(f"[MODERATOR DEBUG] scan_asset_directory_to_redis: Preparing to populate Redis cache with {len(asset_files)} files")
     
     # Store as a Redis set for O(1) membership checks
     try:
-        if image_files:
+        if asset_files:
             logger.debug(f"[MODERATOR DEBUG] scan_asset_directory_to_redis: Clearing existing Redis cache")
-            redis.delete(REDIS_IMAGES_KEY)  # Clear existing
-            logger.debug(f"[MODERATOR DEBUG] scan_asset_directory_to_redis: Adding {len(image_files)} files to Redis cache")
-            redis.sadd(REDIS_IMAGES_KEY, *image_files)
+            redis.delete(REDIS_ASSETS_KEY)  # Clear existing
+            logger.debug(f"[MODERATOR DEBUG] scan_asset_directory_to_redis: Adding {len(asset_files)} files to Redis cache")
+            redis.sadd(REDIS_ASSETS_KEY, *asset_files)
             # Set expiry to 1 hour
-            redis.expire(REDIS_IMAGES_KEY, 3600)
+            redis.expire(REDIS_ASSETS_KEY, 3600)
             logger.debug(f"[MODERATOR DEBUG] scan_asset_directory_to_redis: Redis cache populated successfully")
         else:
-            logger.debug(f"[MODERATOR DEBUG] scan_asset_directory_to_redis: No image files found, skipping Redis population")
+            logger.debug(f"[MODERATOR DEBUG] scan_asset_directory_to_redis: No asset files found, skipping Redis population")
     except Exception as e:
         logger.error(f"[MODERATOR ERROR] scan_asset_directory_to_redis: Exception during Redis cache population: {e}")
         if DEBUG_TIMING:
@@ -177,25 +186,25 @@ def scan_asset_directory_to_redis(asset_dir: str) -> int:
     
     if DEBUG_TIMING:
         scan_time = time.time() - t0
-        logger.info(f"[TIMING] scan_asset_directory_to_redis: found {len(image_files)} images in {scan_time:.4f}s")
+        logger.info(f"[TIMING] scan_asset_directory_to_redis: found {len(asset_files)} assets in {scan_time:.4f}s")
     
-    return len(image_files)
+    return len(asset_files)
 
 
-def get_cached_images() -> Set[str]:
-    """Get all image filenames from Redis cache.
+def get_cached_assets() -> Set[str]:
+    """Get all asset filenames from Redis cache.
     
     Returns:
-        Set of image filenames, or empty set if cache is empty or Redis unavailable
+        Set of asset filenames, or empty set if cache is empty or Redis unavailable
     """
     redis = get_redis_client()
     if not redis:
         return set()
     try:
-        return redis.smembers(REDIS_IMAGES_KEY)
+        return redis.smembers(REDIS_ASSETS_KEY)
     except Exception as e:
         if DEBUG_TIMING:
-            logger.info(f"[TIMING] get_cached_images: Redis error: {e}")
+            logger.info(f"[TIMING] get_cached_assets: Redis error: {e}")
         return set()
 
 
@@ -215,7 +224,7 @@ def list_images_for(uuid: str, sid: int, asset_dir: str = None) -> List[str]:
     logger.debug(f"[MODERATOR DEBUG] list_images_for: uuid={uuid}, sid={sid}, asset_dir={asset_dir}")
     
     # Try to get all images from Redis cache first
-    all_images = get_cached_images()
+    all_images = get_cached_assets()
     
     # If Redis cache is empty, fall back to filesystem scan
     if not all_images:
@@ -292,7 +301,7 @@ def list_images_for(uuid: str, sid: int, asset_dir: str = None) -> List[str]:
     return sorted(files)
 
 
-def collect_rows_with_images(asset_dir: str, starting_letter: str = None, level: str = None, function_label: str = None, min_score: int = 5) -> List[Dict]:
+def collect_rows_with_images(asset_dir: str, starting_letter: str = None, level: str = None, function_label: str = None, min_score: int = 5, page: int = 1, limit: int = 500) -> Dict[str, Any]:
     """Collect definitions that have images from the database and Redis cache (or filesystem fallback).
     
     Args:
@@ -301,6 +310,11 @@ def collect_rows_with_images(asset_dir: str, starting_letter: str = None, level:
         level: Filter by CEFR level (e.g., 'a1', 'a2', 'b1', 'b2', 'c1', 'c2')
         function_label: Filter by function label (e.g., noun, verb, adjective, adverb)
         min_score: Minimum image score to include (default: 5)
+        page: Page number for pagination (1-based)
+        limit: Number of items per page
+        
+    Returns:
+        Dict with 'rows': list of rows, 'total_count': total number of rows, 'total_pages': total pages
     """
     overall_start = time.time() if DEBUG_TIMING else None
     
@@ -313,7 +327,7 @@ def collect_rows_with_images(asset_dir: str, starting_letter: str = None, level:
     
     if redis:
         try:
-            cache_size = redis.scard(REDIS_IMAGES_KEY)
+            cache_size = redis.scard(REDIS_ASSETS_KEY)
         except Exception:
             cache_size = 0
             
@@ -322,12 +336,12 @@ def collect_rows_with_images(asset_dir: str, starting_letter: str = None, level:
                 logger.info(f"[TIMING] Redis cache empty, scanning asset directory...")
             scan_asset_directory_to_redis(asset_dir)
             try:
-                cache_size = redis.scard(REDIS_IMAGES_KEY)
+                cache_size = redis.scard(REDIS_ASSETS_KEY)
                 using_redis = cache_size > 0
             except Exception:
                 cache_size = 0
             if DEBUG_TIMING:
-                logger.info(f"[TIMING] Cache populated with {cache_size} images")
+                logger.info(f"[TIMING] Cache populated with {cache_size} assets")
         else:
             using_redis = True
             if DEBUG_TIMING:
@@ -343,16 +357,42 @@ def collect_rows_with_images(asset_dir: str, starting_letter: str = None, level:
 
     db = Dictionary
     rows: List[Dict] = []
+    total_count = 0
+    total_pages = 0
+    paginated_rows = []
     try:
-        # Pass function_label and level to DB query if provided
+        # Calculate offset for database-level pagination
+        offset = (page - 1) * limit
+        
+        # Get total count for pagination info (without limit/offset)
+        count_query_start = time.time() if DEBUG_TIMING else None
+        total_count = db.count_definitions_with_words(
+            starting_letter=starting_letter, 
+            level=level, 
+            function_label=function_label,
+            min_score=min_score
+        )
+        count_query_time = time.time() - count_query_start if DEBUG_TIMING else 0
+        
+        # Get paginated results from database
         query_start = time.time() if DEBUG_TIMING else None
-        results = db.get_all_definitions_with_words(starting_letter=starting_letter, level=level, function_label=function_label)
+        results = db.get_all_definitions_with_words(
+            limit=limit, 
+            offset=offset,
+            starting_letter=starting_letter, 
+            level=level, 
+            function_label=function_label,
+            min_score=min_score
+        )
         query_time = time.time() - query_start if DEBUG_TIMING else 0
         logger.debug(f"[MODERATOR DEBUG] SQL query returned {len(results)} definitions")
         if results and len(results) > 0:
             logger.debug(f"[MODERATOR DEBUG] First result: word={results[0]['word']}, uuid={results[0]['uuid']}, def_id={results[0]['def_id']}")
         if DEBUG_TIMING:
-            logger.info(f"[TIMING] SQL query returned {len(results)} definitions in {query_time:.4f}s")
+            logger.info(f"[TIMING] Count query returned {total_count} total definitions in {count_query_time:.4f}s")
+            logger.info(f"[TIMING] Paginated query returned {len(results)} definitions in {query_time:.4f}s")
+        
+        total_pages = (total_count + limit - 1) // limit  # Ceiling division
         lookup_start = time.time() if DEBUG_TIMING else None
         lookup_count = 0
         image_found_count = 0
@@ -441,36 +481,28 @@ def collect_rows_with_images(asset_dir: str, starting_letter: str = None, level:
                         key = (img_uuid, int(img_sid), int(img_variant))
                         row_moderation[img_filename] = moderation_results.get(key, {})
                 row['moderation_results'] = row_moderation
-            
-            # Filter images by min_score and remove rows with no qualifying images
-            filtered_rows = []
-            for row in rows:
-                filtered_images = []
-                for img_filename in row['images']:
-                    mod_result = row['moderation_results'].get(img_filename, {})
-                    image_score = mod_result.get('image_score')
-                    if image_score is not None and image_score >= min_score:
-                        filtered_images.append(img_filename)
-                if filtered_images:
-                    row['images'] = filtered_images
-                    # Also filter moderation_results to only include filtered images
-                    row['moderation_results'] = {img: row['moderation_results'][img] for img in filtered_images}
-                    filtered_rows.append(row)
-            rows = filtered_rows
         
         if DEBUG_TIMING:
             lookup_time = time.time() - lookup_start
             total_time = time.time() - overall_start
             mode = "Redis" if using_redis else "filesystem"
             logger.info(f"[TIMING] Image lookups: {lookup_count} definitions checked, {image_found_count} with images, took {lookup_time:.4f}s ({mode})")
-            logger.info(f"[TIMING] Total collect_rows_with_images: {total_time:.4f}s (query={query_time:.4f}s, lookups={lookup_time:.4f}s)")
-            logger.info(f"[TIMING] Breakdown: SQL={query_time/total_time*100:.1f}%, Lookups={lookup_time/total_time*100:.1f}%")
+            logger.info(f"[TIMING] Total collect_rows_with_images: {total_time:.4f}s (count_query={count_query_time:.4f}s, query={query_time:.4f}s, lookups={lookup_time:.4f}s)")
+            logger.info(f"[TIMING] Breakdown: Count={count_query_time/total_time*100:.1f}%, Query={query_time/total_time*100:.1f}%, Lookups={lookup_time/total_time*100:.1f}%")
+        
+        # No need for Python-side pagination - results are already paginated from database
+        paginated_rows = rows
     finally:
         try:
             db.close()
         except Exception:
             pass
-    return rows
+    return {
+        'rows': paginated_rows,
+        'total_count': total_count,
+        'total_pages': total_pages,
+        'current_page': page
+    }
 
 
 @moderator_bp.route("/")
@@ -493,6 +525,7 @@ def get_definitions():
         level: Filter by CEFR level (a1, a2, b1, b2, c1, c2)
         function_label: Filter by function label (e.g., noun, verb, adverb, adjective)
         min_score: Minimum image score to include (default: 5)
+        page: Page number for pagination (default: 1)
     """
     from flask import request
     request_start = time.time() if DEBUG_TIMING else None
@@ -501,18 +534,34 @@ def get_definitions():
     level = request.args.get("level", None)
     function_label = request.args.get("function_label", None)
     min_score_str = request.args.get("min_score", "5")
+    page_str = request.args.get("page", "1")
     try:
         min_score = int(min_score_str)
+        page = int(page_str)
+        if page < 1:
+            page = 1
     except ValueError:
         min_score = 5
+        page = 1
     if DEBUG_TIMING:
-        logger.info(f"\n[TIMING] ========== API REQUEST: /api/definitions?letter={starting_letter}&level={level}&function_label={function_label}&min_score={min_score} ==========")
-    rows = collect_rows_with_images(asset_dir, starting_letter, level, function_label, min_score)
-    if DEBUG_TIMING:
-        total_time = time.time() - request_start
-        logger.info(f"[TIMING] Total API response time: {total_time:.4f}s for {len(rows)} definitions")
-        logger.info(f"[TIMING] ========== END REQUEST ==========\n")
-    return jsonify({"definitions": rows})
+        logger.info(f"\n[TIMING] ========== API REQUEST: /api/definitions?letter={starting_letter}&level={level}&function_label={function_label}&min_score={min_score}&page={page} ==========")
+    try:
+        result = collect_rows_with_images(asset_dir, starting_letter, level, function_label, min_score, page, 500)
+        if DEBUG_TIMING:
+            total_time = time.time() - request_start
+            logger.info(f"[TIMING] Total API response time: {total_time:.4f}s for {len(result['rows'])} definitions")
+            logger.info(f"[TIMING] ========== END REQUEST ==========\n")
+        return jsonify({
+            "definitions": result['rows'],
+            "total_count": result['total_count'],
+            "total_pages": result['total_pages'],
+            "current_page": result['current_page']
+        })
+    except Exception as e:
+        logger.error(f"[MODERATOR ERROR] Exception in get_definitions: {e}")
+        import traceback
+        logger.error(f"[MODERATOR ERROR] Traceback: {traceback.format_exc()}")
+        return jsonify({"error": str(e)}), 500
 
 
 @moderator_bp.route("/api/refresh-cache", methods=["POST"])
@@ -521,7 +570,7 @@ def refresh_cache():
     try:
         asset_dir = current_app.config.get("ASSET_DIRECTORY") or os.getenv("ASSET_DIRECTORY", "assets_hires")
         count = scan_asset_directory_to_redis(asset_dir)
-        return jsonify({"ok": True, "images_cached": count})
+        return jsonify({"ok": True, "assets_cached": count})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
 
@@ -620,6 +669,26 @@ def automod_start_endpoint():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+@moderator_bp.route("/api/automod/reset", methods=["POST"])
+def automod_reset_endpoint():
+    """Reset all automoderation results by deleting all rows from moderation_results table."""
+    try:
+        from libs.pg_dictionary import PostgresDictionary
+        db = PostgresDictionary()
+        deleted_count = db.delete_all_moderation_results()
+        
+        logger.info(f"[moderator] Reset automoderation: deleted {deleted_count} moderation results")
+        
+        return jsonify({
+            "ok": True,
+            "deleted_count": deleted_count,
+            "message": f"Deleted {deleted_count} moderation results"
+        })
+    except Exception as e:
+        logger.error(f"[moderator] Error resetting automoderation: {e}")
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 @moderator_bp.route("/asset/<path:filename>", methods=["GET"])  # serve images from ASSET_DIRECTORY
 def serve_asset(filename: str):
     # Extract just the filename from the path for validation
@@ -680,8 +749,29 @@ def delete_asset(filename: str):
         return jsonify({"ok": False, "missing": True}), 404
 
     try:
-        # Check if this is a variant 0 image before deletion
-        # Pattern: image_{uuid}_{def_id}_0.{ext}
+        # Parse filename to extract moderation_results info
+        # Pattern: image_{uuid}_{def_id}_{variant}.{ext}
+        image_match = re.match(r"^image_([0-9a-fA-F\-]+)_(\d+)_(\d+)\.(?:png|jpg|heic)$", base_filename)
+        
+        if image_match:
+            word_uuid = image_match.group(1)
+            sid = int(image_match.group(2))
+            variant = int(image_match.group(3))
+            logger.debug(f"[DELETE_ASSET] Parsed image: uuid={word_uuid}, sid={sid}, variant={variant}")
+            
+            # Delete from moderation_results table
+            try:
+                from libs.pg_dictionary import PostgresDictionary
+                db = PostgresDictionary()
+                db.delete_moderation_result(word_uuid, sid, variant)
+                logger.debug(f"[DELETE_ASSET] Deleted moderation result from database")
+            except Exception as e:
+                logger.error(f"[DELETE_ASSET] Failed to delete moderation result: {e}")
+                # Continue with file deletion even if database deletion fails
+        else:
+            logger.debug(f"[DELETE_ASSET] Could not parse image filename for moderation_results deletion")
+        
+        # Check if this is a variant 0 image (for rename logic)
         variant_0_match = re.match(r"^image_([0-9a-fA-F\-]+)_(\d+)_0\.(?:png|jpg|heic)$", base_filename)
         
         if variant_0_match:
@@ -693,7 +783,7 @@ def delete_asset(filename: str):
         redis = get_redis_client()
         if redis:
             try:
-                removed_from_cache = redis.srem(REDIS_IMAGES_KEY, filename)
+                removed_from_cache = redis.srem(REDIS_ASSETS_KEY, filename)
                 logger.debug(f"[DELETE_ASSET] Removed from Redis cache: {removed_from_cache > 0}")
             except Exception as e:
                 logger.debug(f"[DELETE_ASSET] Redis error during cache removal: {e}")

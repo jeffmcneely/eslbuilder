@@ -477,7 +477,7 @@ class PostgresDictionary:
             result.append((word, definitions))
         return result
     
-    def get_all_definitions_with_words(self, limit: Optional[int] = None, starting_letter: Optional[str] = None, level: Optional[str] = None, function_label: Optional[str] = None) -> List[dict]:
+    def get_all_definitions_with_words(self, limit: Optional[int] = None, offset: Optional[int] = None, starting_letter: Optional[str] = None, level: Optional[str] = None, function_label: Optional[str] = None, min_score: Optional[int] = None) -> List[dict]:
         """
         Get all definitions with their word data in a single optimized query.
         
@@ -486,20 +486,33 @@ class PostgresDictionary:
         
         Args:
             limit: Maximum number of rows to return
+            offset: Number of rows to skip
             starting_letter: Filter by starting letter (a-z) or '-' for non-alphabetic
             level: Filter by CEFR level (e.g., 'a1', 'a2', 'b1', 'b2', 'c1', 'c2')
             function_label: Filter by function label (e.g., noun, verb, adjective, adverb)
+            min_score: Minimum moderation score (filters for definitions with images scoring >= this value)
         
         Returns:
             List of dicts with keys: uuid, word, functional_label, flags, level, def_id, definition
         """
-        query = """
-            SELECT 
-                w.uuid, w.word, w.functional_label, w.flags, w.level,
-                s.id as def_id, s.definition
-            FROM words w
-            INNER JOIN shortdef s ON w.uuid = s.uuid
-        """
+        if min_score is not None:
+            # Join with moderation_results to filter by score
+            query = """
+                SELECT DISTINCT
+                    w.uuid, w.word, w.functional_label, w.flags, w.level,
+                    s.id as def_id, s.definition
+                FROM words w
+                INNER JOIN shortdef s ON w.uuid = s.uuid
+                INNER JOIN moderation_results m ON w.uuid = m.word_uuid AND s.id = m.sid
+            """
+        else:
+            query = """
+                SELECT 
+                    w.uuid, w.word, w.functional_label, w.flags, w.level,
+                    s.id as def_id, s.definition
+                FROM words w
+                INNER JOIN shortdef s ON w.uuid = s.uuid
+            """
         params = []
         conditions = []
         if starting_letter:
@@ -514,12 +527,67 @@ class PostgresDictionary:
         if function_label:
             conditions.append("w.functional_label = %s")
             params.append(function_label)
+        if min_score is not None:
+            conditions.append("m.image_score >= %s")
+            params.append(min_score)
         if conditions:
             query += " WHERE " + " AND ".join(conditions)
         query += " ORDER BY w.word, s.id"
         if limit:
             query += f" LIMIT {limit}"
+        if offset:
+            query += f" OFFSET {offset}"
         return self.execute_fetchall(query, tuple(params) if params else None)
+    
+    def count_definitions_with_words(self, starting_letter: Optional[str] = None, level: Optional[str] = None, function_label: Optional[str] = None, min_score: Optional[int] = None) -> int:
+        """
+        Count definitions with their word data matching the given filters.
+        
+        Args:
+            starting_letter: Filter by starting letter (a-z) or '-' for non-alphabetic
+            level: Filter by CEFR level (e.g., 'a1', 'a2', 'b1', 'b2', 'c1', 'c2')
+            function_label: Filter by function label (e.g., noun, verb, adjective, adverb)
+            min_score: Minimum moderation score (filters for definitions with images scoring >= this value)
+        
+        Returns:
+            Count of matching definitions
+        """
+        if min_score is not None:
+            # Join with moderation_results to filter by score
+            query = """
+                SELECT COUNT(DISTINCT s.id) as count
+                FROM words w
+                INNER JOIN shortdef s ON w.uuid = s.uuid
+                INNER JOIN moderation_results m ON w.uuid = m.word_uuid AND s.id = m.sid
+            """
+        else:
+            query = """
+                SELECT COUNT(*) as count
+                FROM words w
+                INNER JOIN shortdef s ON w.uuid = s.uuid
+            """
+        params = []
+        conditions = []
+        if starting_letter:
+            if starting_letter == '-':
+                conditions.append("LOWER(SUBSTRING(w.word, 1, 1)) !~ '^[a-z]$'")
+            else:
+                conditions.append("LOWER(SUBSTRING(w.word, 1, 1)) = %s")
+                params.append(starting_letter.lower())
+        if level:
+            conditions.append("w.level = %s")
+            params.append(level.lower())
+        if function_label:
+            conditions.append("w.functional_label = %s")
+            params.append(function_label)
+        if min_score is not None:
+            conditions.append("m.image_score >= %s")
+            params.append(min_score)
+        if conditions:
+            query += " WHERE " + " AND ".join(conditions)
+        
+        row = self.execute_fetchone(query, tuple(params) if params else None)
+        return row['count'] if row else 0
     
     def get_words_needing_assets(self, assetgroup: str, limit: Optional[int] = None) -> List[str]:
         """Get UUIDs of words that don't have a specific asset type."""
@@ -823,6 +891,56 @@ class PostgresDictionary:
                 conn.commit()
         except Exception as e:
             self.logger.error(f"[upsert_moderation_result] Exception: {e}")
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+    
+    def delete_moderation_result(
+        self,
+        word_uuid: str,
+        sid: int,
+        variant: int
+    ):
+        """
+        Delete a moderation result for an image.
+        
+        Args:
+            word_uuid: Word UUID
+            sid: Short definition ID
+            variant: Image variant (0, 1, etc.)
+        """
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """DELETE FROM moderation_results 
+                       WHERE word_uuid = %s AND sid = %s AND variant = %s""",
+                    (word_uuid, sid, variant)
+                )
+                conn.commit()
+                self.logger.debug(f"[delete_moderation_result] Deleted moderation result for {word_uuid}/{sid}/{variant}")
+        except Exception as e:
+            self.logger.error(f"[delete_moderation_result] Exception: {e}")
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+    
+    def delete_all_moderation_results(self):
+        """
+        Delete all rows from moderation_results table.
+        """
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute("DELETE FROM moderation_results")
+                deleted_count = cursor.rowcount
+                conn.commit()
+                self.logger.debug(f"[delete_all_moderation_results] Deleted {deleted_count} moderation results")
+                return deleted_count
+        except Exception as e:
+            self.logger.error(f"[delete_all_moderation_results] Exception: {e}")
             conn.rollback()
             raise
         finally:

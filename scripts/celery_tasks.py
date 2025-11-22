@@ -603,21 +603,25 @@ def generate_assets_for_word(
         def_results = {"id": defn.id, "audio_tasks": [], "image_tasks": []}
         
         # Generate 2 variants of each asset (i=0, i=1)
-        for i in range(2):
-                if generate_audio:
-                    audio_task = generate_definition_audio_task.apply_async(
-                        args=(defn.definition, uuid, defn.id, output_dir, i, audio_model, audio_voice),
-                        priority=5
-                    )
-                    def_results["audio_tasks"].append({"i": i, "task_id": audio_task.id})
+        if generate_audio:
+            audio_task = generate_definition_audio_task.apply_async(
+                args=(defn.definition, uuid, defn.id, output_dir, 0, audio_model, audio_voice),
+                priority=5
+            )
+            def_results["audio_tasks"].append({"i": 0, "task_id": audio_task.id})
             
-                if generate_images:
-                    image_task = generate_definition_image_task.apply_async(
-                        args=(defn.definition, uuid, defn.id, output_dir, word, i, image_model, image_size),
-                        priority=4
-                    )
-                    def_results["image_tasks"].append({"i": i, "task_id": image_task.id})
-        
+        for i in range(2):
+            if generate_images:
+
+                # Only generate images for nouns and verbs
+                if word.functional_label not in ["noun", "verb"]:
+                    continue
+                image_task = generate_definition_image_task.apply_async(
+                    args=(defn.definition, uuid, defn.id, output_dir, word, i, image_model, image_size),
+                    priority=4
+                )
+                def_results["image_tasks"].append({"i": i, "task_id": image_task.id})
+    
         results["definitions"].append(def_results)
     
     logger.info(f"Completed assets for {word}: {len(definitions)} definitions")
