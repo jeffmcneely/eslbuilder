@@ -1851,12 +1851,15 @@ Nouns: {", ".join(nouns)}
 Verbs: {", ".join(verbs)}
 
 Requirements:
-- Keep sentences simple and appropriate for {level.upper()} level
+- Keep sentences appropriate for {level.upper()} level
 - Use all listed words naturally in the story
 - Make the story engaging and coherent
 - Length: {word_range} words
 - Include a clear beginning, middle, and end
 - No offensive language or content
+- If possible, the main character should be named Ava.
+- If possible, add a character named Leon.
+
 
 Write only the story, no additional commentary."""
 
