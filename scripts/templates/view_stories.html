@@ -304,8 +304,6 @@ function loadStoryDetail(storyUuid) {
 }
 
 function deleteStory(storyUuid) {
-    // Disable delete button during deletion
-    $('#delete-story-btn').prop('disabled', true).html('<i class="bi bi-hourglass-split"></i> Deleting...');
     
     $.ajax({
         url: '/api/stories/' + storyUuid,
@@ -315,10 +313,7 @@ function deleteStory(storyUuid) {
                 // Close modal
                 const modal = bootstrap.Modal.getInstance(document.getElementById('storyModal'));
                 modal.hide();
-                
-                // Show success message
-                alert('Story deleted successfully');
-                
+                                
                 // Reload stories list
                 loadStories();
             } else {
