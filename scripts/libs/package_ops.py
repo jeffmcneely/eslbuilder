@@ -53,6 +53,7 @@ def encode_audio_file(
     word_match = re.match(r'(word)_([a-f0-9\-]+)_(\d+)', base_name)
     shortdef_match = re.match(r'(shortdef)_([a-f0-9\-]+)_(\d+)_(\d+)', base_name)
     shortdef_simple_match = re.match(r'(shortdef)_([a-f0-9\-]+)_(\d+)', base_name)
+    story_match = re.match(r'(story)_([a-f0-9\-]+)_(\d+)', base_name)
 
     if word_match:
         assetgroup = 'word'
@@ -69,6 +70,11 @@ def encode_audio_file(
         uuid = shortdef_simple_match.group(2)
         def_id = shortdef_simple_match.group(3)
         variant = 0
+    elif story_match:
+        assetgroup = 'story'
+        uuid = story_match.group(2)
+        variant = int(story_match.group(3)) #it's not a variant but we can reuse the variable
+        def_id = None
     else:
         logger.error(f"[encode_audio] Cannot parse filename: {basename}")
         logger.error(f"[encode_audio] Expected pattern: word_{{uuid}}_{{variant}}.ext or shortdef_{{uuid}}_{{defid}}_{{variant}}.ext or shortdef_{{uuid}}_{{id}}.ext")
@@ -92,6 +98,8 @@ def encode_audio_file(
     # Output filename without variant number
     if assetgroup == 'word':
         output_filename = f"word_{uuid}.aac"
+    elif assetgroup == 'story':
+        output_filename = f"story_{uuid}_{variant}.aac"
     else:  # shortdef
         output_filename = f"shortdef_{uuid}_{def_id}.aac"
     
