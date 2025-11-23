@@ -3,37 +3,37 @@
 {% block title %}Honeyspeak Builder{% endblock %}
 
 {% block content %}
-<div class="container mt-4">
-  <h1>🍯 Honeyspeak Builder</h1>
-  <p class="lead">Welcome to the Honeyspeak Builder dashboard. Use the navigation bar above to access all tools and features.</p>
+<div class="container mt-4" id="home-container">
+  <h1 id="home-title">🍯 Honeyspeak Builder</h1>
+  <p class="lead" id="home-description">Welcome to the Honeyspeak Builder dashboard. Use the navigation bar above to access all tools and features.</p>
   
-  <div class="row mt-4">
+  <div class="row mt-4" id="home-cards-row">
     <div class="col-md-4">
-      <div class="card mb-3">
+      <div class="card mb-3" id="database-card">
         <div class="card-body">
-          <h5 class="card-title">🔧 Database</h5>
-          <p class="card-text">Manage your dictionary database, view statistics, and search words.</p>
-          <a href="/database" class="btn btn-primary">Go to Database</a>
+          <h5 class="card-title" id="database-card-title">🔧 Database</h5>
+          <p class="card-text" id="database-card-description">Manage your dictionary database, view statistics, and search words.</p>
+          <a href="/database" class="btn btn-primary" id="database-button">Go to Database</a>
         </div>
       </div>
     </div>
     
     <div class="col-md-4">
-      <div class="card mb-3">
+      <div class="card mb-3" id="build-pipeline-card">
         <div class="card-body">
-          <h5 class="card-title">📦 Build Pipeline</h5>
-          <p class="card-text">Build dictionary entries, generate assets, and create packages.</p>
-          <a href="/build_dictionary" class="btn btn-primary">Start Building</a>
+          <h5 class="card-title" id="build-pipeline-card-title">📦 Build Pipeline</h5>
+          <p class="card-text" id="build-pipeline-card-description">Build dictionary entries, generate assets, and create packages.</p>
+          <a href="/build_dictionary" class="btn btn-primary" id="build-pipeline-button">Start Building</a>
         </div>
       </div>
     </div>
     
     <div class="col-md-4">
-      <div class="card mb-3">
+      <div class="card mb-3" id="moderation-card">
         <div class="card-body">
-          <h5 class="card-title">�️ Moderation</h5>
-          <p class="card-text">Review and moderate generated images for quality control.</p>
-          <a href="/moderator" class="btn btn-primary">Open Moderator</a>
+          <h5 class="card-title" id="moderation-card-title">�️ Moderation</h5>
+          <p class="card-text" id="moderation-card-description">Review and moderate generated images for quality control.</p>
+          <a href="/moderator" class="btn btn-primary" id="moderation-button">Open Moderator</a>
         </div>
       </div>
     </div>

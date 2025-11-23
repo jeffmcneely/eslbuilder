@@ -100,14 +100,14 @@
     <i class="bi bi-arrow-clockwise"></i> Auto-refresh in <span id="countdown">30</span>s
 </div>
 
-<div class="container mt-4">
+<div class="container mt-4" id="celery-status-container">
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <h1><i class="bi bi-speedometer2"></i> Celery Queue Status</h1>
+        <h1 id="celery-status-title"><i class="bi bi-speedometer2"></i> Celery Queue Status</h1>
         <div>
-            <button onclick="loadStatus()" class="btn btn-primary ms-2">
+            <button onclick="loadStatus()" class="btn btn-primary ms-2" id="refresh-button">
                 <i class="bi bi-arrow-clockwise"></i> Refresh Now
             </button>
-            <button onclick="clearQueues()" class="btn btn-danger ms-2">
+            <button onclick="clearQueues()" class="btn btn-danger ms-2" id="clear-queues-button">
                 <i class="bi bi-trash"></i> Clear All Queues
             </button>
         </div>
@@ -117,13 +117,13 @@
             <strong><i class="bi bi-exclamation-triangle"></i> Error:</strong> <span id="errorMessage"></span>
         </div>
 
-        <div class="last-updated mb-3">
+        <div class="last-updated mb-3" id="last-updated-section">
             <i class="bi bi-clock"></i> Last updated: <span id="lastUpdated">Loading...</span>
         </div>
 
-        <div class="row mb-4">
+        <div class="row mb-4" id="metrics-row">
             <div class="col-md-2">
-                <div class="card status-card">
+                <div class="card status-card" id="active-tasks-card">
                     <div class="card-body text-center">
                         <div class="metric-value text-primary" id="activeCount">-</div>
                         <div class="metric-label">Active</div>
@@ -131,7 +131,7 @@
                 </div>
             </div>
             <div class="col-md-3">
-                <div class="card status-card danger">
+                <div class="card status-card danger" id="pending-tasks-card">
                     <div class="card-body">
                         <div class="text-center">
                             <div class="metric-value text-danger" id="pendingCount">-</div>
@@ -144,7 +144,7 @@
                 </div>
             </div>
             <div class="col-md-2">
-                <div class="card status-card">
+                <div class="card status-card" id="reserved-tasks-card">
                     <div class="card-body text-center">
                         <div class="metric-value text-info" id="reservedCount">-</div>
                         <div class="metric-label">Reserved</div>
@@ -152,7 +152,7 @@
                 </div>
             </div>
             <div class="col-md-2">
-                <div class="card status-card warning">
+                <div class="card status-card warning" id="scheduled-tasks-card">
                     <div class="card-body text-center">
                         <div class="metric-value text-warning" id="scheduledCount">-</div>
                         <div class="metric-label">Scheduled</div>
@@ -160,7 +160,7 @@
                 </div>
             </div>
             <div class="col-md-3">
-                <div class="card status-card success">
+                <div class="card status-card success" id="workers-online-card">
                     <div class="card-body text-center">
                         <div class="metric-value text-success" id="workerCount">-</div>
                         <div class="metric-label">Workers Online</div>
@@ -171,9 +171,9 @@
 
         <div class="row mb-4">
             <div class="col-md-12">
-                <div class="card">
+                <div class="card" id="queue-time-estimate-card">
                     <div class="card-body">
-                        <h5 class="mb-3"><i class="bi bi-hourglass-split"></i> Queue Time Estimate</h5>
+                        <h5 class="mb-3" id="queue-time-estimate-title"><i class="bi bi-hourglass-split"></i> Queue Time Estimate</h5>
                         <div class="row">
                             <div class="col-md-4">
                                 <div class="text-center">
@@ -201,9 +201,9 @@
 
         <div class="row">
             <div class="col-md-6">
-                <div class="card mb-4">
+                <div class="card mb-4" id="workers-card">
                     <div class="card-header">
-                        <h5 class="mb-0"><i class="bi bi-people"></i> Workers</h5>
+                        <h5 class="mb-0" id="workers-title"><i class="bi bi-people"></i> Workers</h5>
                     </div>
                     <div class="card-body" id="workersContainer">
                         <div class="loading-spinner">
@@ -216,9 +216,9 @@
             </div>
 
             <div class="col-md-6">
-                <div class="card mb-4">
+                <div class="card mb-4" id="scheduled-tasks-card">
                     <div class="card-header">
-                        <h5 class="mb-0"><i class="bi bi-clock-history"></i> Scheduled Tasks</h5>
+                        <h5 class="mb-0" id="scheduled-tasks-title"><i class="bi bi-clock-history"></i> Scheduled Tasks</h5>
                     </div>
                     <div class="card-body" id="scheduledContainer">
                         <div class="loading-spinner">
@@ -231,9 +231,9 @@
             </div>
         </div>
 
-        <div class="card mb-4">
+        <div class="card mb-4" id="active-tasks-card">
             <div class="card-header">
-                <h5 class="mb-0"><i class="bi bi-play-circle"></i> Active Tasks</h5>
+                <h5 class="mb-0" id="active-tasks-title"><i class="bi bi-play-circle"></i> Active Tasks</h5>
             </div>
             <div class="card-body" id="activeTasksContainer">
                 <div class="loading-spinner">
@@ -244,9 +244,9 @@
             </div>
         </div>
 
-        <div class="card mb-4">
+        <div class="card mb-4" id="registered-tasks-card">
             <div class="card-header">
-                <h5 class="mb-0"><i class="bi bi-list-check"></i> Registered Tasks</h5>
+                <h5 class="mb-0" id="registered-tasks-title"><i class="bi bi-list-check"></i> Registered Tasks</h5>
             </div>
             <div class="card-body" id="registeredTasksContainer">
                 <div class="loading-spinner">

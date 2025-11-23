@@ -3,15 +3,15 @@
 {% block title %}Migration Tools - Honeyspeak Builder{% endblock %}
 
 {% block content %}
-<div class="container mt-4">
-  <h1>🔄 Migration Tools</h1>
-  <p class="lead">Tools for reorganizing assets and updating database schema.</p>
+<div class="container mt-4" id="migration-container">
+  <h1 id="migration-title">🔄 Migration Tools</h1>
+  <p class="lead" id="migration-description">Tools for reorganizing assets and updating database schema.</p>
   
-  <div class="row mt-4">
+  <div class="row mt-4" id="migration-main-row">
     <div class="col-md-12">
-      <div class="card mb-3">
+      <div class="card mb-3" id="update-word-levels-card">
         <div class="card-body">
-          <h5 class="card-title">📝 Update Word Levels</h5>
+          <h5 class="card-title" id="update-word-levels-title">📝 Update Word Levels</h5>
           <p class="card-text">
             Upload a wordlist to update CEFR levels for existing words in the database.
             Uses the same format as dictionary building (e.g., "apple n.", "run v.").
@@ -45,7 +45,7 @@
               </select>
             </div>
             
-            <button type="submit" class="btn btn-primary">
+            <button type="submit" class="btn btn-primary" id="update-levels-button">
               <span class="spinner-border spinner-border-sm d-none" role="status" id="updateSpinner"></span>
               Update Levels
             </button>
@@ -58,13 +58,13 @@
   </div>
   
   <hr class="my-4">
-  <h3>Asset Management</h3>
+  <h3 id="asset-management-title">Asset Management</h3>
   
-  <div class="row mt-4">
+  <div class="row mt-4" id="asset-management-row">
     <div class="col-md-6">
-      <div class="card mb-3">
+      <div class="card mb-3" id="relocate-files-card">
         <div class="card-body">
-          <h5 class="card-title">📁 Relocate Files</h5>
+          <h5 class="card-title" id="relocate-files-title">📁 Relocate Files</h5>
           <p class="card-text">
             Reorganize assets_hires directory by moving files into subdirectories:
           </p>
@@ -73,7 +73,7 @@
             <li><strong>audio/</strong> - All *.aac audio files</li>
             <li><strong>temp/</strong> - Temporary workspace</li>
           </ul>
-          <button id="relocateFilesBtn" class="btn btn-primary">
+          <button id="relocateFilesBtn" class="btn btn-primary" id="relocate-files-button">
             <span class="spinner-border spinner-border-sm d-none" role="status" id="relocateSpinner"></span>
             Relocate Files
           </button>
@@ -83,15 +83,15 @@
     </div>
     
     <div class="col-md-6">
-      <div class="card mb-3">
+      <div class="card mb-3" id="delete-conceptual-images-card">
         <div class="card-body">
-          <h5 class="card-title">🗑️ Delete Conceptual Images</h5>
+          <h5 class="card-title" id="delete-conceptual-images-title">🗑️ Delete Conceptual Images</h5>
           <p class="card-text">
             Remove all image assets for non-noun/verb words (adjectives, adverbs, etc.).
             Conceptual words should not have visual representations.
           </p>
           <p class="text-warning"><strong>⚠️ This action cannot be undone.</strong></p>
-          <button id="deleteConceptualImagesBtn" class="btn btn-danger">
+          <button id="deleteConceptualImagesBtn" class="btn btn-danger" id="delete-conceptual-images-button">
             <span class="spinner-border spinner-border-sm d-none" role="status" id="deleteSpinner"></span>
             Delete Conceptual Images
           </button>
@@ -101,11 +101,11 @@
     </div>
   </div>
   
-  <div class="row mt-4">
+  <div class="row mt-4" id="clean-packages-row">
     <div class="col-md-12">
-      <div class="card mb-3">
+      <div class="card mb-3" id="clean-packages-card">
         <div class="card-body">
-          <h5 class="card-title">🧹 Clean Packages</h5>
+          <h5 class="card-title" id="clean-packages-title">🧹 Clean Packages</h5>
           <p class="card-text">
             Delete all packaging artifacts to prepare for a fresh package build:
           </p>
@@ -115,7 +115,7 @@
             <li>All files in <strong>assets/temp/*</strong></li>
           </ul>
           <p class="text-warning"><strong>⚠️ This will remove all packaged files. You'll need to rebuild packages after this.</strong></p>
-          <button id="cleanPackagesBtn" class="btn btn-warning">
+          <button id="cleanPackagesBtn" class="btn btn-warning" id="clean-packages-button">
             <span class="spinner-border spinner-border-sm d-none" role="status" id="cleanSpinner"></span>
             Clean Packages
           </button>

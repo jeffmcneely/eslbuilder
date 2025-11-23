@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="container mt-4">
+<div class="container mt-4" id="build-tests-container">
   <div style="margin-bottom: 1em;">
-    <a href="/view_tests">View Existing Tests</a>
+    <a href="/view_tests" id="view-existing-tests-link">View Existing Tests</a>
   </div>
-  <h2>Build Tests</h2>
+  <h2 id="build-tests-title">Build Tests</h2>
   <form id="test-form">
     <div class="mb-3">
       <label for="test-name" class="form-label">Test Type</label>
@@ -33,9 +33,9 @@
   </form>
   <div id="question-status" class="mb-4"></div>
   <div class="row">
-    <div class="col-md-6">
-      <h5>Correct Answers</h5>
-  <div class="btn-group mb-2 answer-btn-group" role="group">
+    <div class="col-md-6" id="correct-answers-section">
+      <h5 id="correct-answers-title">Correct Answers</h5>
+  <div class="btn-group mb-2 answer-btn-group" role="group" id="correct-answers-btn-group">
         <button class="btn btn-outline-secondary answer-btn" data-group="correct" data-label="proper noun">Proper Noun</button>
         <button class="btn btn-outline-secondary answer-btn" data-group="correct" data-label="noun">Noun</button>
         <button class="btn btn-outline-secondary answer-btn" data-group="correct" data-label="adjective">Adjective</button>
@@ -44,9 +44,9 @@
       </div>
   <div id="correct-answers-cloud" class="tag-cloud border p-2"></div>
     </div>
-    <div class="col-md-6">
-      <h5>Incorrect Answers</h5>
-  <div class="btn-group mb-2 answer-btn-group" role="group">
+    <div class="col-md-6" id="incorrect-answers-section">
+      <h5 id="incorrect-answers-title">Incorrect Answers</h5>
+  <div class="btn-group mb-2 answer-btn-group" role="group" id="incorrect-answers-btn-group">
         <button class="btn btn-outline-secondary answer-btn" data-group="incorrect" data-label="proper noun">Proper Noun</button>
         <button class="btn btn-outline-secondary answer-btn" data-group="incorrect" data-label="noun">Noun</button>
         <button class="btn btn-outline-secondary answer-btn" data-group="incorrect" data-label="adjective">Adjective</button>

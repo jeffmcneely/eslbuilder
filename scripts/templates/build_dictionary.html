@@ -3,17 +3,17 @@
 {% block title %}Build Dictionary{% endblock %}
 
 {% block content %}
-<div class="container mt-5">
-  <h1>📖 Build Dictionary</h1>
+<div class="container mt-5" id="build-dictionary-container">
+  <h1 id="build-dictionary-title">📖 Build Dictionary</h1>
   
   
   <!-- Single Word Form -->
-  <div class="card mb-4">
+  <div class="card mb-4" id="single-word-card">
     <div class="card-header bg-primary text-white">
-      <h5 class="mb-0">Fetch Single Word</h5>
+      <h5 class="mb-0" id="single-word-header">Fetch Single Word</h5>
     </div>
     <div class="card-body">
-      <form method="post" action="{{ url_for('build_dictionary_single') }}">
+      <form method="post" action="{{ url_for('build_dictionary_single') }}" id="single-word-form">
         <div class="mb-3">
           <label for="single_word" class="form-label">Word:</label>
           <input type="text" class="form-control" id="single_word" name="word" placeholder="Enter a word (e.g., hello)" required>
@@ -46,18 +46,18 @@
           </select>
           <small class="form-text text-muted">Optional: Select CEFR level for word classification</small>
         </div>
-        <button type="submit" class="btn btn-primary">🔍 Fetch Word</button>
+        <button type="submit" class="btn btn-primary" id="fetch-word-button">🔍 Fetch Word</button>
       </form>
     </div>
   </div>
   
   <!-- Wordlist File Form -->
-  <div class="card mb-4">
+  <div class="card mb-4" id="wordlist-card">
     <div class="card-header bg-secondary text-white">
-      <h5 class="mb-0">Process Word List</h5>
+      <h5 class="mb-0" id="wordlist-header">Process Word List</h5>
     </div>
     <div class="card-body">
-      <form method="post" enctype="multipart/form-data">
+      <form method="post" enctype="multipart/form-data" id="wordlist-form">
         <div class="mb-3">
           <label for="level" class="form-label">CEFR Level:</label>
           <select class="form-control" id="level" name="level">
@@ -76,32 +76,32 @@
           <input type="file" class="form-control" id="wordlist" name="wordlist" accept=".txt" required>
           <small class="form-text text-muted">Upload a text file with one word per line</small>
         </div>
-        <button type="submit" class="btn btn-secondary">📄 Process Wordlist</button>
+        <button type="submit" class="btn btn-secondary" id="process-wordlist-button">📄 Process Wordlist</button>
       </form>
     </div>
   </div>
   
   <div class="mt-3">
-    <a href="{{ url_for('index') }}" class="btn btn-outline-secondary">← Back to Home</a>
+    <a href="{{ url_for('index') }}" class="btn btn-outline-secondary" id="back-home-button">← Back to Home</a>
   </div>
   <!-- Word Search -->
   {% if tables_exist %}
-  <div class="card mt-4">
+  <div class="card mt-4" id="word-search-card">
     <div class="card-body">
-      <h5 class="card-title">Word Search</h5>
-      <form method="GET" action="{{ url_for('build_dictionary') }}">
+      <h5 class="card-title" id="word-search-title">Word Search</h5>
+      <form method="GET" action="{{ url_for('build_dictionary') }}" id="word-search-form">
         <div class="input-group mb-3">
-          <input type="text" name="query" class="form-control" 
+          <input type="text" name="query" class="form-control" id="word-search-input"
                placeholder="Enter a word to search" 
                value="{{ query or '' }}">
-          <button class="btn btn-outline-secondary" type="submit">
+          <button class="btn btn-outline-secondary" type="submit" id="word-search-button">
             <i class="bi bi-search"></i> Search
           </button>
         </div>
       </form>
       {% if word_data %}
-      <div class="alert alert-success">
-        <h6>Word: {{ word_data.word }}</h6>
+      <div class="alert alert-success" id="word-results-success">
+        <h6 id="word-results-word">Word: {{ word_data.word }}</h6>
         <p><strong>UUID:</strong> <code>{{ word_data.uuid }}</code></p>
         <p><strong>Part of Speech:</strong> {{ word_data.fl }}</p>
         {% if word_data.level %}
@@ -166,7 +166,7 @@
         {% endif %}
       </div>
       {% elif query and not word_data %}
-      <div class="alert alert-warning">
+      <div class="alert alert-warning" id="word-results-warning">
         No word found matching "{{ query }}"
       </div>
       {% endif %}

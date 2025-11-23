@@ -3,28 +3,28 @@
 {% block title %}Log Viewer - {{ filename }}{% endblock %}
 
 {% block content %}
-<div class="container-fluid mt-3">
-    <div class="d-flex justify-content-between align-items-center mb-3">
-        <h2>📄 {{ filename }}</h2>
-        <div>
-            <a href="{{ url_for('download_log', filename=filename) }}" class="btn btn-primary btn-sm">
+<div class="container-fluid mt-3" id="log-viewer-container">
+    <div class="d-flex justify-content-between align-items-center mb-3" id="log-viewer-header">
+        <h2 id="log-viewer-title">📄 {{ filename }}</h2>
+        <div id="log-viewer-actions">
+            <a href="{{ url_for('download_log', filename=filename) }}" class="btn btn-primary btn-sm" id="download-log-button">
                 ⬇️ Download
             </a>
-            <a href="{{ url_for('logs') }}" class="btn btn-secondary btn-sm">
+            <a href="{{ url_for('logs') }}" class="btn btn-secondary btn-sm" id="back-to-logs-button">
                 ← Back to Logs
             </a>
         </div>
     </div>
     
-    <div class="card">
+    <div class="card" id="log-content-card">
         <div class="card-body">
-            <pre class="mb-0" style="max-height: 70vh; overflow-y: auto; font-size: 0.85rem; background-color: #f8f9fa; padding: 1rem; border-radius: 0.25rem;"><code>{{ content }}</code></pre>
+            <pre class="mb-0" id="log-content" style="max-height: 70vh; overflow-y: auto; font-size: 0.85rem; background-color: #f8f9fa; padding: 1rem; border-radius: 0.25rem;"><code>{{ content }}</code></pre>
         </div>
     </div>
     
-    <div class="mt-3">
-        <button class="btn btn-info btn-sm" onclick="scrollToBottom()">↓ Scroll to Bottom</button>
-        <button class="btn btn-info btn-sm" onclick="scrollToTop()">↑ Scroll to Top</button>
+    <div class="mt-3" id="scroll-controls">
+        <button class="btn btn-info btn-sm" id="scroll-to-bottom-button" onclick="scrollToBottom()">↓ Scroll to Bottom</button>
+        <button class="btn btn-info btn-sm" id="scroll-to-top-button" onclick="scrollToTop()">↑ Scroll to Top</button>
     </div>
 </div>
 

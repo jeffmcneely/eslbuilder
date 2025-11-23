@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 
 {% block content %}
-<h1>Build Package</h1>
+<h1 id="build-package-title">Build Package</h1>
 
-<div class="row">
-    <div class="col-md-8">
-        <div class="card">
+<div class="row" id="build-package-main-row">
+    <div class="col-md-8" id="build-package-form-column">
+        <div class="card" id="build-package-form-card">
             <div class="card-body">
-                <form method="POST">
-                    <h5>Package Options</h5>
+                <form method="POST" id="build-package-form">
+                    <h5 id="package-options-header">Package Options</h5>
                     
                     <div class="mb-3">
                         <label for="asset_dir" class="form-label">Asset Directory</label>
@@ -28,16 +28,16 @@
                     <button type="button" class="btn btn-info" id="btn-package-db-only">
                         <i class="bi bi-database"></i> Package DB Only
                     </button>
-                    <a href="{{ url_for('index') }}" class="btn btn-secondary">Cancel</a>
+                    <a href="{{ url_for('index') }}" class="btn btn-secondary" id="cancel-button">Cancel</a>
                 </form>
             </div>
         </div>
     </div>
     
-    <div class="col-md-4">
-        <div class="card">
+    <div class="col-md-4" id="build-package-info-column">
+        <div class="card" id="build-package-info-card">
             <div class="card-body">
-                <h5 class="card-title">Information</h5>
+                <h5 class="card-title" id="information-header">Information</h5>
                 <p>This will package assets for distribution:</p>
                 <ul>
                     <li>Audio files will be converted to low-bitrate AAC</li>
@@ -51,11 +51,11 @@
 </div>
 
 <!-- Download Section -->
-<div class="row mt-4">
+<div class="row mt-4" id="download-section-row">
     <div class="col-12">
-        <div class="card">
+        <div class="card" id="download-section-card">
             <div class="card-header">
-                <h5>Download Files</h5>
+                <h5 id="download-files-header">Download Files</h5>
             </div>
             <div class="card-body">
                 <div class="row">
@@ -78,11 +78,11 @@
 </div>
 
 <!-- Package Results Section -->
-<div class="row mt-4">
+<div class="row mt-4" id="package-results-section-row">
     <div class="col-12">
-        <div class="card">
+        <div class="card" id="package-results-card">
             <div class="card-header">
-                <h5>Package Results</h5>
+                <h5 id="package-results-header">Package Results</h5>
             </div>
             <div class="card-body">
                 <div id="package-results-container">
@@ -91,10 +91,10 @@
                 
                 <!-- Individual Package Results -->
                 <div id="individual-results-section" style="display: none;" class="mt-4">
-                    <h6>Individual Package Results</h6>
+                    <h6 id="individual-results-header">Individual Package Results</h6>
                     <div class="mb-2">
-                        <span class="me-2">Select letter:</span>
-                        <div class="btn-group" role="group" aria-label="Letter selection">
+                        <span class="me-2" id="select-letter-label">Select letter:</span>
+                        <div class="btn-group" role="group" aria-label="Letter selection" id="letter-buttons-group">
                             <button type="button" class="btn btn-sm btn-outline-primary letter-btn" data-letter="0">0</button>
                             <button type="button" class="btn btn-sm btn-outline-primary letter-btn" data-letter="1">1</button>
                             <button type="button" class="btn btn-sm btn-outline-primary letter-btn" data-letter="2">2</button>

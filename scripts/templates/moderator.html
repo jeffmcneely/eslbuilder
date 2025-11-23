@@ -203,23 +203,23 @@
 {% endblock %}
 
 {% block content %}
-  <div class="container-fluid mt-3">
-    <h1>Moderator</h1>
+  <div class="container-fluid mt-3" id="moderator-container">
+    <h1 id="moderator-title">Moderator</h1>
     
     <!-- Automoderator Button -->
-    <button class="btn btn-primary mb-3" data-bs-toggle="modal" data-bs-target="#automodModal">
+    <button class="btn btn-primary mb-3" id="start-automoderator-button" data-bs-toggle="modal" data-bs-target="#automodModal">
       🤖 Start Automoderator
     </button>
-        <a href="/automod" class="btn btn-primary ms-2" title="View automated moderation dashboard">
+        <a href="/automod" class="btn btn-primary ms-2" id="automod-dashboard-link" title="View automated moderation dashboard">
           📊 Automod Dashboard
         </a>
-        <button class="btn btn-danger ms-2" onclick="resetAutomod()" title="Delete all moderation results">
+        <button class="btn btn-danger ms-2" id="reset-automoderator-button" onclick="resetAutomod()" title="Delete all moderation results">
           🔄 Reset Automod
         </button>
     
-    <p>Review generated definition images and remove any that are inappropriate or incorrect. Click an image to expand/collapse.</p>
+    <p id="moderator-description">Review generated definition images and remove any that are inappropriate or incorrect. Click an image to expand/collapse.</p>
 
-    <div class="letter-filter">
+    <div class="letter-filter" id="letter-filter">
       <div class="d-flex align-items-center mb-2">
         <strong class="me-2">Filter by letter:</strong>
         <button class="btn btn-sm btn-outline-secondary" onclick="clearFilter()">Clear</button>

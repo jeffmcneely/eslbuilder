@@ -1,27 +1,27 @@
 {% extends "base.html" %}
 
 {% block content %}
-<h1>Build Assets</h1>
+<h1 id="build-assets-title">Build Assets</h1>
 
 <div class="mb-3 text-center">
-    <a href="{{ url_for('moderator.index') }}" class="btn btn-info btn-lg" style="border: 3px solid #0dcaf0; box-shadow: 0 0 15px rgba(13, 202, 240, 0.5); border-radius: 10px;">
+    <a href="{{ url_for('moderator.index') }}" class="btn btn-info btn-lg" id="moderate-images-button" style="border: 3px solid #0dcaf0; box-shadow: 0 0 15px rgba(13, 202, 240, 0.5); border-radius: 10px;">
         <i class="bi bi-image"></i> Moderate Images
     </a>
 </div>
 
-<div class="row">
-    <div class="col-md-8">
-        <div class="card">
+<div class="row" id="build-assets-main-row">
+    <div class="col-md-8" id="build-assets-form-column">
+        <div class="card" id="build-assets-form-card">
             <div class="card-body">
-                <form method="POST">
-                    <h5>Processing Limit</h5>
+                <form method="POST" id="build-assets-form">
+                    <h5 id="processing-limit-header">Processing Limit</h5>
                     <div class="mb-3">
                         <label for="limit" class="form-label">Number of Words to Process</label>
                         <input type="number" class="form-control" name="limit" id="limit" value="0" min="0">
                         <small class="text-muted">0 = process all words (unlimited). 1 = process only first word, etc.</small>
                     </div>
                     
-                    <h5>Audio Options</h5>
+                    <h5 id="audio-options-header">Audio Options</h5>
                     <div class="mb-3">
                         <div class="form-check">
                             <input type="checkbox" class="form-check-input" name="generate_audio" id="generate_audio" value="1">
@@ -50,7 +50,7 @@
                         </div>
                     </div>
                     
-                    <h5>Image Options</h5>
+                    <h5 id="image-options-header">Image Options</h5>
                     <div class="mb-3">
                         <div class="form-check">
                             <input type="checkbox" class="form-check-input" name="generate_images" id="generate_images" value="1">
@@ -79,26 +79,26 @@
                         </div>
                     </div>
                     
-                    <h5>Output Options</h5>
+                    <h5 id="output-options-header">Output Options</h5>
                     <div class="mb-3">
                         <label for="outdir" class="form-label">Output Directory</label>
                         <input type="text" class="form-control" name="outdir" id="outdir" value="{{ outdir }}">
                         <small class="text-muted">Directory where assets will be saved</small>
                     </div>
                     
-                    <button type="submit" class="btn btn-primary">
+                    <button type="submit" class="btn btn-primary" id="start-build-button">
                         <i class="bi bi-play-fill"></i> Start Build
                     </button>
-                    <a href="{{ url_for('index') }}" class="btn btn-secondary">Cancel</a>
+                    <a href="{{ url_for('index') }}" class="btn btn-secondary" id="cancel-button">Cancel</a>
                 </form>
             </div>
         </div>
     </div>
     
-    <div class="col-md-4">
-        <div class="card">
+    <div class="col-md-4" id="build-assets-info-column">
+        <div class="card" id="build-assets-info-card">
             <div class="card-body">
-                <h5 class="card-title">Information</h5>
+                <h5 class="card-title" id="information-header">Information</h5>
                 <p>This will generate audio and image assets for all words in the database.</p>
                 <ul>
                     <li>Audio files will be generated using OpenAI TTS</li>

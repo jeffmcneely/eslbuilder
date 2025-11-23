@@ -4,10 +4,10 @@
 
 {% block content %}
 <div class="container mt-4">
-  <h1>📊 Database Statistics</h1>
+  <h1 id="database-statistics-title">📊 Database Statistics</h1>
   
   <!-- Database Info -->
-  <div class="card mb-4">
+  <div class="card mb-4" id="database-info-card">
     <div class="card-header">
       <strong>Database:</strong> <code>{{ db_path }}</code>
     </div>
@@ -16,8 +16,8 @@
   <!-- Table Statistics -->
   <div class="row mb-4">
     <div class="col-md-12">
-      <h3>Table Row Counts</h3>
-      <table class="table table-striped table-hover">
+      <h3 id="table-statistics-title">Table Row Counts</h3>
+      <table class="table table-striped table-hover" id="table-statistics-table">
         <thead class="table-dark">
           <tr>
             <th>Table Name</th>
@@ -55,19 +55,19 @@
   </div>
 
   <!-- Word Query Form -->
-  <div class="card mb-4">
+  <div class="card mb-4" id="word-query-card">
     <div class="card-header">
-      <h3 class="mb-0">🔍 Query by Word</h3>
+      <h3 class="mb-0" id="word-query-title">🔍 Query by Word</h3>
     </div>
     <div class="card-body">
-      <form method="GET" action="/db_stats" class="row g-3">
+      <form method="GET" action="/db_stats" class="row g-3" id="word-query-form">
         <div class="col-md-8">
           <label for="word" class="form-label">Word to search:</label>
           <input type="text" class="form-control" id="word" name="word" 
                  placeholder="Enter a word..." value="{{ query_word or '' }}" autofocus>
         </div>
         <div class="col-md-4 d-flex align-items-end">
-          <button type="submit" class="btn btn-primary w-100">Search</button>
+          <button type="submit" class="btn btn-primary w-100" id="search-button">Search</button>
         </div>
       </form>
     </div>
@@ -76,12 +76,12 @@
   <!-- Query Results -->
   {% if query_word %}
     {% if word_data %}
-      <h3>Results for "{{ query_word }}"</h3>
+      <h3 id="query-results-title">Results for "{{ query_word }}"</h3>
       
       {% for word_entry in word_data %}
-      <div class="card mb-4">
+      <div class="card mb-4" id="word-result-card-{{ loop.index }}">
         <div class="card-header bg-success text-white">
-          <h4 class="mb-0">
+          <h4 class="mb-0" id="word-result-header-{{ loop.index }}">
             <strong>{{ word_entry.word }}</strong>
             {% if word_entry.functional_label %}
               <span class="badge bg-light text-dark">{{ word_entry.functional_label }}</span>
@@ -95,9 +95,9 @@
         
         <div class="card-body">
           <!-- Short Definitions -->
-          <h5 class="border-bottom pb-2">📝 Definitions ({{ word_entry.shortdefs|length }})</h5>
+          <h5 class="border-bottom pb-2" id="definitions-title-{{ loop.index }}">📝 Definitions ({{ word_entry.shortdefs|length }})</h5>
           {% if word_entry.shortdefs %}
-            <table class="table table-sm table-bordered mb-4">
+            <table class="table table-sm table-bordered mb-4" id="definitions-table-{{ loop.index }}">
               <thead class="table-light">
                 <tr>
                   <th style="width: 60px;">ID</th>
@@ -118,9 +118,9 @@
           {% endif %}
 
           <!-- External Assets -->
-          <h5 class="border-bottom pb-2">🎨 External Assets ({{ word_entry.external_assets|length }})</h5>
+          <h5 class="border-bottom pb-2" id="external-assets-title-{{ loop.index }}">🎨 External Assets ({{ word_entry.external_assets|length }})</h5>
           {% if word_entry.external_assets %}
-            <table class="table table-sm table-bordered">
+            <table class="table table-sm table-bordered" id="external-assets-table-{{ loop.index }}">
               <thead class="table-light">
                 <tr>
                   <th>Asset Group</th>
@@ -148,7 +148,7 @@
       {% endfor %}
       
     {% else %}
-      <div class="alert alert-warning" role="alert">
+      <div class="alert alert-warning" role="alert" id="no-results-alert">
         <strong>No results found</strong> for word "{{ query_word }}".
       </div>
     {% endif %}
@@ -156,7 +156,7 @@
 
   <!-- Back to Home -->
   <div class="mt-4">
-    <a href="/" class="btn btn-secondary">← Back to Home</a>
+    <a href="/" class="btn btn-secondary" id="back-to-home-button">← Back to Home</a>
   </div>
 </div>
 {% endblock %}

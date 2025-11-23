@@ -158,18 +158,18 @@
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid mt-3">
+<div class="container-fluid mt-3" id="automod-container">
   <!-- Connection Status -->
   <div id="connection-status" class="connection-status disconnected">
     🔴 Disconnected
   </div>
 
-  <h1>🤖 Automod Dashboard</h1>
-  <p>Real-time image moderation results from automated analysis</p>
+  <h1 id="automod-title">🤖 Automod Dashboard</h1>
+  <p id="automod-description">Real-time image moderation results from automated analysis</p>
 
   <!-- Prompt Reference Table -->
-  <div class="prompt-reference">
-    <h4 class="mb-3">Validation Prompts & Desired Responses</h4>
+  <div class="prompt-reference" id="prompt-reference">
+    <h4 class="mb-3" id="prompt-reference-title">Validation Prompts & Desired Responses</h4>
     <table class="table table-bordered table-sm">
       <thead>
         <tr>
@@ -214,9 +214,9 @@
   </div>
 
   <!-- Back to Home -->
-  <div class="mt-4 mb-4">
-    <a href="/" class="btn btn-secondary">← Back to Home</a>
-    <a href="/moderator" class="btn btn-info">Manual Moderator</a>
+  <div class="mt-4 mb-4" id="back-to-home-section">
+    <a href="/" class="btn btn-secondary" id="back-to-home-link">← Back to Home</a>
+    <a href="/moderator" class="btn btn-info" id="manual-moderator-link">Manual Moderator</a>
   </div>
 </div>
 {% endblock %}

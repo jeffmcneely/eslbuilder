@@ -7,9 +7,9 @@
 </head>
 <body>
   <div class="container">
-    <h2>Download Results</h2>
-    <h3>SQLite Databases</h3>
-    <ul>
+    <h2 id="download-results-title">Download Results</h2>
+    <h3 id="sqlite-databases-title">SQLite Databases</h3>
+    <ul id="sqlite-databases-list">
       {% if db_files %}
         {% for f in db_files %}
           <li><a href="{{ url_for('download_file', filename=f.name) }}">{{ f.name }}</a> ({{ f.stat().st_size | filesizeformat }})</li>
@@ -18,8 +18,8 @@
         <li>No database files available</li>
       {% endif %}
     </ul>
-    <h3>Package Files</h3>
-    <ul>
+    <h3 id="package-files-title">Package Files</h3>
+    <ul id="package-files-list">
       {% if pkg_files %}
         {% for f in pkg_files %}
           <li><a href="{{ url_for('download_file', filename=f.name) }}">{{ f.name }}</a> ({{ f.stat().st_size | filesizeformat }})</li>
@@ -28,7 +28,7 @@
         <li>No package files available</li>
       {% endif %}
     </ul>
-    <a href="/">Back</a>
+    <a href="/" id="back-to-home-link">Back</a>
   </div>
 </body>
 </html>
