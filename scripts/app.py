@@ -1695,9 +1695,16 @@ def api_delete_story(story_uuid):
         success = db.delete_story(story_uuid)
         
         if success:
+            # Enqueue task to delete story audio assets with highest priority
+            task = celery.send_task(
+                "scripts.celery_tasks.delete_story_assets_task",
+                args=[story_uuid],
+                priority=5
+            )
             return jsonify({
                 "status": "success",
-                "message": "Story deleted successfully"
+                "message": "Story deleted successfully",
+                "asset_deletion_task_id": task.id
             })
         else:
             return jsonify({
@@ -2003,10 +2010,15 @@ def api_approve_story():
                 story_words.extend([(story_uuid, word_uuid, paragraph_idx) for word_uuid in word_uuids])
             words_added = db.batch_add_story_words(story_words)
             
+            # Enqueue story audio generation task
+            output_dir = os.path.join(ASSET_DIR, "audio")
+            audio_task = celery.send_task("scripts.celery_tasks.generate_story_audio_task", args=[story_uuid, None, output_dir, "comfy-tts", "alloy"])
+            
             return jsonify({
                 "success": True,
                 "story_uuid": story_uuid,
                 "words_added": words_added,
+                "audio_task_id": audio_task.id,
                 "message": f"Story saved successfully with {words_added} word associations"
             })
             

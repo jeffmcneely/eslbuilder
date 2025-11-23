@@ -560,6 +560,73 @@ def generate_story_audio_task(
     return result
 
 
+@app.task(base=LoggingTask, bind=True)
+def delete_story_assets_task(
+    self,
+    story_uuid: str
+) -> Dict:
+    """Delete all audio assets for a story."""
+    logger.info(f"Deleting story assets: {story_uuid}")
+    
+    try:
+        # Get asset directory from environment
+        asset_dir = os.getenv("ASSET_DIRECTORY", os.path.join(os.getenv("STORAGE_DIRECTORY", str(Path(__file__).parent.parent)), "assets_hires"))
+        audio_dir = os.path.join(asset_dir, "audio")
+        
+        logger.info(f"Asset directory: {asset_dir}")
+        logger.info(f"Audio directory: {audio_dir}")
+        
+        if not os.path.exists(audio_dir):
+            logger.warning(f"Audio directory does not exist: {audio_dir}")
+            return {
+                "status": "success",
+                "story_uuid": story_uuid,
+                "deleted_files": 0,
+                "message": "Audio directory does not exist"
+            }
+        
+        # Find all story audio files matching pattern: story_{uuid}_*.aac
+        import glob
+        pattern = os.path.join(audio_dir, f"story_{story_uuid}_*.aac")
+        story_files = glob.glob(pattern)
+        
+        logger.info(f"Found {len(story_files)} story audio files to delete")
+        
+        deleted_count = 0
+        errors = []
+        
+        for file_path in story_files:
+            try:
+                os.remove(file_path)
+                filename = os.path.basename(file_path)
+                logger.info(f"Deleted story audio file: {filename}")
+                deleted_count += 1
+            except Exception as e:
+                error_msg = f"Failed to delete {file_path}: {e}"
+                logger.error(error_msg)
+                errors.append(error_msg)
+        
+        result = {
+            "status": "success",
+            "story_uuid": story_uuid,
+            "deleted_files": deleted_count,
+            "errors": errors
+        }
+        
+        logger.info(f"Story asset deletion complete: {deleted_count} files deleted")
+        return result
+        
+    except Exception as e:
+        logger.error(f"Error deleting story assets for {story_uuid}: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return {
+            "status": "error",
+            "story_uuid": story_uuid,
+            "error": str(e)
+        }
+
+
 #possibly deprecated
 @app.task(base=LoggingTask, bind=True)
 def generate_assets_for_word(
