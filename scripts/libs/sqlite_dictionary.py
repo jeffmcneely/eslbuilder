@@ -29,7 +29,7 @@ SQLITE_WORD_SCHEMA = [
 
 ]
 SQLITE_STORY_SCHEMA = [
-    """CREATE TABLE IF NOT EXISTS stories (
+    """CREATE TABLE IF NOT EXISTS story (
         uuid TEXT,
         title TEXT,
         style TEXT,

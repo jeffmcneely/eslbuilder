@@ -227,7 +227,7 @@ def convert_story_database(postgres_conn: str = None, sqlite_path: str = "storie
                 
                 for story in stories:
                     cursor.execute(
-                        """INSERT INTO stories (uuid, title, style, grouping, difficulty)
+                        """INSERT INTO story (uuid, title, style, grouping, difficulty)
                            VALUES (?, ?, ?, ?, ?)""",
                         (story.uuid, story.title, story.style, story.grouping, story.difficulty)
                     )
@@ -247,7 +247,7 @@ def convert_story_database(postgres_conn: str = None, sqlite_path: str = "storie
         except Exception as e:
             logger.warning(f"Could not transfer stories: {e}")
         logger.info("Verifying conversion...")
-        cursor.execute("SELECT COUNT(*) FROM stories")
+        cursor.execute("SELECT COUNT(*) FROM story")
         sqlite_story_count = cursor.fetchone()[0]
         
         cursor.execute("SELECT COUNT(*) FROM story_paragraphs")
