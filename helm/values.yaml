@@ -34,6 +34,8 @@ env:
   POSTGRES_CONN: ""
   # Enable debug timing logs for performance analysis (set to "1" or "true")
   DEBUG_TIMING: "0"
+  # Celery worker log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
+  CELERYD_LOG_LEVEL: "info"
 
 storage:
   mountPath: "/data"
