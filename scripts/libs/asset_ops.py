@@ -221,7 +221,7 @@ def generate_definition_audio(
         logger.info(f"Skipping existing file: {fname}")
         return {"status": "skipped", "file": fname}
     
-    text = strip_tags(definition)
+    text = strip_tags_smart(definition)
     if len(text) < 10:
         logger.warning(f"Text too short for audio: {fname}")
         return {"status": "skipped", "file": fname, "reason": "text_too_short"}
