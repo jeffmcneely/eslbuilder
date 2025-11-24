@@ -1,5 +1,6 @@
 import os
 import psycopg2
+from psycopg2 import pool
 from psycopg2.extras import RealDictCursor
 from psycopg2 import sql
 from dataclasses import dataclass
@@ -8,6 +9,7 @@ import uuid as uuid_lib
 from typing import Literal, Optional, Iterable, List
 import logging
 import warnings
+import threading
 
 # PostgreSQL schema matching SQLite schema
 POSTGRES_SCHEMA = [
@@ -85,36 +87,22 @@ POSTGRES_SCHEMA = [
 # Reuse dataclasses from sqlite_dictionary
 from libs.sqlite_dictionary import Flags, Word, ShortDef, Asset, Story, StoryParagraph
 
-class PostgresDictionary:
-    """
-    PostgreSQL dictionary with connection pooling for concurrent access.
-    """
+# Module-level schema initialization flag (thread-safe)
+_schema_initialized = False
+_schema_lock = threading.Lock()
+
+def _ensure_schema_once(connection_string: str, logger):
+    """Ensure schema exists once per process (thread-safe)."""
+    global _schema_initialized
+    if _schema_initialized:
+        return
     
-    def __init__(self, connection_string: Optional[str] = None):
-        """
-        Initialize PostgreSQL connection.
+    with _schema_lock:
+        if _schema_initialized:
+            return
         
-        Args:
-            connection_string: PostgreSQL connection string. If not provided, uses POSTGRES_CONNECTION env var.
-        """
-        self.connection_string = connection_string or os.getenv("POSTGRES_CONNECTION")
-        if not self.connection_string:
-            raise ValueError("POSTGRES_CONNECTION environment variable not set and no connection string provided")
-        
-        self.logger = logging.getLogger(__name__)
-        self.logger.debug(f"[PostgresDictionary] Connecting to PostgreSQL...")
-        
-        # Test connection and create schema if needed
-        self._ensure_schema()
-        self.logger.debug(f"[PostgresDictionary] Ready")
-    
-    def _get_connection(self):
-        """Get a new database connection."""
-        return psycopg2.connect(self.connection_string)
-    
-    def _ensure_schema(self):
-        """Ensure all tables and indexes exist."""
-        conn = self._get_connection()
+        logger.debug("[_ensure_schema_once] Initializing database schema...")
+        conn = psycopg2.connect(connection_string)
         try:
             with conn.cursor() as cursor:
                 for stmt in POSTGRES_SCHEMA:
@@ -134,13 +122,10 @@ class PostgresDictionary:
                 if result:
                     column_name, data_type, is_generated, generation_expression = result
                     if is_generated == 'ALWAYS':
-                        # Already a generated column, nothing to do
-                        self.logger.debug("[_ensure_schema] image_score is already a generated column")
+                        logger.debug("[_ensure_schema_once] image_score is already a generated column")
                     else:
-                        # It's a regular INTEGER column, need to convert it
-                        self.logger.info("[_ensure_schema] Converting image_score to generated column")
+                        logger.info("[_ensure_schema_once] Converting image_score to generated column")
                         try:
-                            # First, try to alter it directly (works if no conflicting data)
                             cursor.execute("""
                                 ALTER TABLE moderation_results 
                                 ALTER COLUMN image_score SET GENERATED ALWAYS AS (
@@ -152,13 +137,10 @@ class PostgresDictionary:
                                 ) STORED
                             """)
                         except Exception as e:
-                            # If direct ALTER fails, we need to recreate the column
-                            self.logger.warning(f"[_ensure_schema] Direct ALTER failed: {e}, recreating column")
-                            # Drop and recreate in separate transactions to avoid aborted transaction
-                            conn.commit()  # Commit what we have so far
+                            logger.warning(f"[_ensure_schema_once] Direct ALTER failed: {e}, recreating column")
+                            conn.commit()
                             
-                            # Use separate connection for the column recreation
-                            temp_conn = self._get_connection()
+                            temp_conn = psycopg2.connect(connection_string)
                             try:
                                 with temp_conn.cursor() as temp_cursor:
                                     temp_cursor.execute("ALTER TABLE moderation_results DROP COLUMN IF EXISTS image_score")
@@ -174,8 +156,7 @@ class PostgresDictionary:
                                     """)
                                     temp_conn.commit()
                             except Exception as e2:
-                                self.logger.error(f"[_ensure_schema] Failed to recreate image_score: {e2}")
-                                # As last resort, add as regular INTEGER
+                                logger.error(f"[_ensure_schema_once] Failed to recreate image_score: {e2}")
                                 temp_conn.rollback()
                                 with temp_conn.cursor() as temp_cursor:
                                     temp_cursor.execute("ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS image_score INTEGER")
@@ -183,8 +164,7 @@ class PostgresDictionary:
                             finally:
                                 temp_conn.close()
                 else:
-                    # Column doesn't exist, add it as generated
-                    self.logger.debug("[_ensure_schema] Adding image_score as generated column")
+                    logger.debug("[_ensure_schema_once] Adding image_score as generated column")
                     cursor.execute("""
                         ALTER TABLE moderation_results 
                         ADD COLUMN image_score INTEGER GENERATED ALWAYS AS (
@@ -199,6 +179,66 @@ class PostgresDictionary:
                 conn.commit()
         finally:
             conn.close()
+        
+        _schema_initialized = True
+        logger.debug("[_ensure_schema_once] Schema initialization complete")
+
+class PostgresDictionary:
+    """
+    PostgreSQL dictionary with ThreadedConnectionPool for concurrent access.
+    Each process maintains its own connection pool.
+    """
+    
+    # Class-level connection pool (one per process)
+    _pool: Optional[pool.ThreadedConnectionPool] = None
+    _pool_lock = threading.Lock()
+    
+    def __init__(self, connection_string: Optional[str] = None, pool_min: Optional[int] = None, pool_max: Optional[int] = None):
+        """
+        Initialize PostgreSQL connection pool.
+        
+        Args:
+            connection_string: PostgreSQL connection string. If not provided, uses POSTGRES_CONNECTION env var.
+            pool_min: Minimum number of connections in pool. Defaults to POSTGRES_POOL_MIN env var or 2.
+            pool_max: Maximum number of connections in pool. Defaults to POSTGRES_POOL_MAX env var or 20.
+        """
+        self.connection_string = connection_string or os.getenv("POSTGRES_CONNECTION")
+        if not self.connection_string:
+            raise ValueError("POSTGRES_CONNECTION environment variable not set and no connection string provided")
+        
+        self.logger = logging.getLogger(__name__)
+        
+        # Get pool size configuration
+        self.pool_min = pool_min or int(os.getenv("POSTGRES_POOL_MIN", "2"))
+        self.pool_max = pool_max or int(os.getenv("POSTGRES_POOL_MAX", "20"))
+        
+        # Initialize connection pool if not already done
+        if PostgresDictionary._pool is None:
+            with PostgresDictionary._pool_lock:
+                if PostgresDictionary._pool is None:
+                    self.logger.debug(f"[PostgresDictionary] Creating connection pool (min={self.pool_min}, max={self.pool_max})...")
+                    PostgresDictionary._pool = pool.ThreadedConnectionPool(
+                        self.pool_min,
+                        self.pool_max,
+                        self.connection_string
+                    )
+                    self.logger.debug(f"[PostgresDictionary] Connection pool created")
+        
+        # Ensure schema exists (runs once per process)
+        _ensure_schema_once(self.connection_string, self.logger)
+        self.logger.debug(f"[PostgresDictionary] Ready")
+    
+    def _get_connection(self):
+        """Get a connection from the pool."""
+        if PostgresDictionary._pool is None:
+            raise RuntimeError("Connection pool not initialized")
+        return PostgresDictionary._pool.getconn()
+    
+    def _put_connection(self, conn):
+        """Return a connection to the pool."""
+        if PostgresDictionary._pool is None:
+            raise RuntimeError("Connection pool not initialized")
+        PostgresDictionary._pool.putconn(conn)
     
     def begin_immediate(self):
         """Start a transaction - returns a connection to be used for the transaction."""
@@ -207,14 +247,14 @@ class PostgresDictionary:
         return conn
     
     def commit(self, conn):
-        """Commit a transaction."""
+        """Commit a transaction and return connection to pool."""
         conn.commit()
-        conn.close()
+        self._put_connection(conn)
     
     def rollback(self, conn):
-        """Rollback a transaction."""
+        """Rollback a transaction and return connection to pool."""
         conn.rollback()
-        conn.close()
+        self._put_connection(conn)
     
     def execute_fetchall(self, query: str, params=None):
         """Execute a query and return all results."""
@@ -224,7 +264,7 @@ class PostgresDictionary:
                 cursor.execute(query, params or ())
                 return cursor.fetchall()
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def execute_fetchone(self, query: str, params=None):
         """Execute a query and return one result."""
@@ -234,7 +274,7 @@ class PostgresDictionary:
                 cursor.execute(query, params or ())
                 return cursor.fetchone()
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def execute(self, query: str, params=None):
         """Execute a query without returning results."""
@@ -244,7 +284,7 @@ class PostgresDictionary:
                 cursor.execute(query, params or ())
                 conn.commit()
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def add_word(self, word: str, level: str, functional_label: Optional[str] = None, uuid_: Optional[str] = None, flags: int = 0) -> str:
         """
@@ -270,7 +310,7 @@ class PostgresDictionary:
             conn.rollback()
             raise
         finally:
-            conn.close()
+            self._put_connection(conn)
         return word_uuid
     
     def add_shortdef(self, word_uuid: str, definition: str) -> int:
@@ -308,7 +348,7 @@ class PostgresDictionary:
             conn.rollback()
             raise
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def add_external_asset(self, word_uuid: str, assetgroup: str, sid: int, package: str, filename: str):
         """
@@ -345,7 +385,7 @@ class PostgresDictionary:
             conn.rollback()
             raise
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def get_word_by_uuid(self, word_uuid: str) -> Optional[Word]:
         """Get a word by its UUID."""
@@ -449,7 +489,7 @@ class PostgresDictionary:
                 cursor.execute("DELETE FROM words")
                 conn.commit()
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def get_words_with_definitions(self, limit: Optional[int] = None) -> List[tuple]:
         """Get words with their definitions."""
@@ -648,7 +688,7 @@ class PostgresDictionary:
             conn.rollback()
             raise
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def batch_add_shortdefs(self, definitions: List[tuple]) -> int:
         """
@@ -677,7 +717,7 @@ class PostgresDictionary:
             conn.rollback()
             raise
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def update_word_flags(self, word_uuid: str, flags: int):
         """Update the flags for a word."""
@@ -704,7 +744,7 @@ class PostgresDictionary:
                 )
                 conn.commit()
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def add_story_paragraph(self, story_uuid: str, paragraph_index: int, 
                            paragraph_title: str, content: str):
@@ -723,7 +763,7 @@ class PostgresDictionary:
                 )
                 conn.commit()
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def get_story(self, story_uuid: str) -> Optional[Story]:
         """Get a story by its UUID."""
@@ -761,7 +801,7 @@ class PostgresDictionary:
                 )
                 conn.commit()
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def batch_add_story_words(self, story_words: List[tuple]) -> int:
         """
@@ -790,7 +830,7 @@ class PostgresDictionary:
             conn.rollback()
             raise
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def get_story_words(self, story_uuid: str) -> List[dict]:
         """Get all word UUIDs and paragraph indices for a story."""
@@ -816,7 +856,7 @@ class PostgresDictionary:
                 conn.commit()
                 return count
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def delete_story(self, story_uuid: str) -> bool:
         """
@@ -843,7 +883,7 @@ class PostgresDictionary:
                 conn.commit()
                 return True
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def upsert_moderation_result(
         self, 
@@ -894,7 +934,7 @@ class PostgresDictionary:
             conn.rollback()
             raise
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def delete_moderation_result(
         self,
@@ -925,7 +965,7 @@ class PostgresDictionary:
             conn.rollback()
             raise
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def delete_all_moderation_results(self):
         """
@@ -944,7 +984,7 @@ class PostgresDictionary:
             conn.rollback()
             raise
         finally:
-            conn.close()
+            self._put_connection(conn)
     
     def get_recent_moderation_results(self, limit: int = 100) -> List[dict]:
         """
@@ -1014,6 +1054,20 @@ class PostgresDictionary:
         pass
     
     def close(self):
-        """Close is handled per-connection in PostgreSQL."""
-        # Each method handles its own connection
+        """
+        No-op for pooled connections. Connection pool persists for process lifetime.
+        Use PostgresDictionary.close_pool() class method for explicit cleanup on shutdown.
+        """
+        # Do nothing - pool is managed at class level and should persist
         pass
+    
+    @classmethod
+    def close_pool(cls):
+        """Class method to close the connection pool. Call on application shutdown."""
+        if cls._pool is not None:
+            with cls._pool_lock:
+                if cls._pool is not None:
+                    logger = logging.getLogger(__name__)
+                    logger.debug("[PostgresDictionary] Closing connection pool...")
+                    cls._pool.closeall()
+                    cls._pool = None

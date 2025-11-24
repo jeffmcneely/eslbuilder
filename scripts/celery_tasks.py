@@ -723,7 +723,6 @@ def generate_all_assets(
     
     db = PostgresDictionary(db_path)
     words = db.get_all_words()
-    db.close()
     
     # Apply limit if specified
     total_words = len(words)
@@ -765,16 +764,12 @@ def generate_all_assets(
     for i, word in enumerate(words):
         logger.info(f"Progress: {i+1}/{len(words)} - {word.word}")
         
-        # Get UUIDs for this word
-        db = PostgresDictionary(db_path)
+        # Get UUIDs for this word (reuse db instance)
         uuids = db.get_uuids(word.word)
-        db.close()
         
         for uuid in uuids:
-            # Get definitions to check which assets would be generated
-            db = PostgresDictionary(db_path)
+            # Get definitions to check which assets would be generated (reuse db instance)
             definitions = db.get_shortdefs(uuid)
-            db.close()
             
             word_result = {"word": word.word, "uuid": uuid, "word_audio": None, "definitions": []}
             
@@ -843,17 +838,13 @@ def generate_all_assets(
     
     if generate_story_audio:
         logger.info("Starting story audio generation...")
-        db = PostgresDictionary(db_path)
         stories = db.get_all_stories()
-        db.close()
         
         logger.info(f"Found {len(stories)} stories to process")
         
         for story in stories:
-            # Get paragraph count
-            db = PostgresDictionary(db_path)
+            # Get paragraph count (reuse db instance)
             paragraphs = db.get_story_paragraphs(story.uuid)
-            db.close()
             
             # Skip stories with no paragraphs
             if not paragraphs:
@@ -879,6 +870,9 @@ def generate_all_assets(
                 story_tasks_skipped += 1
         
         logger.info(f"Story audio generation: {story_tasks_queued} tasks queued, {story_tasks_skipped} tasks skipped")
+    
+    # Close db instance (no-op with connection pooling, but kept for clarity)
+    db.close()
     
     return {
         "status": "success",

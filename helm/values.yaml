@@ -32,6 +32,12 @@ env:
   # as an alias for backwards compatibility.
   POSTGRES_CONNECTION: ""
   POSTGRES_CONN: ""
+  # PostgreSQL connection pool configuration
+  # Min connections kept open per process (Flask/Celery worker)
+  POSTGRES_POOL_MIN: "2"
+  # Max connections per process (Flask/Celery worker)
+  # With 1 Flask + 1 Celery worker (4 concurrency) = ~5 processes × 20 = 100 max connections
+  POSTGRES_POOL_MAX: "20"
   # Enable debug timing logs for performance analysis (set to "1" or "true")
   DEBUG_TIMING: "0"
   # Celery worker log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)

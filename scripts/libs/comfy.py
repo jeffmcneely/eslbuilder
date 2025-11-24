@@ -74,7 +74,7 @@ def poll_comfyui_history(prompt_id, base_url=None) -> dict:
     if base_url is None:
         base_url = f"{comfy_server}/history/"
     url = base_url + str(prompt_id)
-    delay = 1
+    delay = 2
     for i in range(600):
         try:
             resp = requests.get(url, timeout=10)
@@ -109,7 +109,7 @@ def poll_comfyui_history(prompt_id, base_url=None) -> dict:
         except Exception as e:
             logger.debug(f"Error polling history: {e}")
         time.sleep(delay)
-        delay = min(delay * 2, 10)  # Exponential backoff, max 10 seconds
+#        delay = min(delay * 2, 10)  # Exponential backoff, max 10 seconds
     logger.debug(f"Timeout: No history for {prompt_id} after 600 seconds.")
     return None
 
