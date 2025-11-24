@@ -37,23 +37,23 @@ SQLITE_STORY_SCHEMA = [
         difficulty TEXT,
         PRIMARY KEY(uuid)
     )""",
-    """CREATE INDEX IF NOT EXISTS idx_stories_grouping ON stories(grouping)""",
-    """CREATE INDEX IF NOT EXISTS idx_stories_difficulty ON stories(difficulty)""",
-    """CREATE INDEX IF NOT EXISTS idx_stories_uuid ON stories(uuid)""",
+    """CREATE INDEX IF NOT EXISTS idx_stories_grouping ON story(grouping)""",
+    """CREATE INDEX IF NOT EXISTS idx_stories_difficulty ON story(difficulty)""",
+    """CREATE INDEX IF NOT EXISTS idx_stories_uuid ON story(uuid)""",
     """CREATE TABLE IF NOT EXISTS story_paragraphs(
         story_uuid TEXT,
         paragraph_index INTEGER,
         paragraph_title TEXT,
         content TEXT,
         PRIMARY KEY(story_uuid, paragraph_index),
-        FOREIGN KEY(story_uuid) REFERENCES stories(uuid) ON DELETE CASCADE
+        FOREIGN KEY(story_uuid) REFERENCES story(uuid) ON DELETE CASCADE
     )""",
     """CREATE INDEX IF NOT EXISTS idx_story_paragraphs_uuid ON story_paragraphs(story_uuid)""",
     """CREATE TABLE IF NOT EXISTS story_words(
         story_uuid TEXT,
         word_uuid TEXT,
         paragraph_index INTEGER,
-        FOREIGN KEY(story_uuid) REFERENCES stories(uuid) ON DELETE CASCADE,
+        FOREIGN KEY(story_uuid) REFERENCES story(uuid) ON DELETE CASCADE,
         FOREIGN KEY(word_uuid) REFERENCES words(uuid) ON DELETE CASCADE
         )""",
     """CREATE INDEX IF NOT EXISTS idx_story_words_uuid ON story_words(story_uuid)""",
@@ -815,7 +815,7 @@ class SQLiteDictionary:
         try:
             cursor = self.connection.cursor()
             cursor.execute(
-                "INSERT INTO stories (uuid, title, style, grouping, difficulty) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO story (uuid, title, style, grouping, difficulty) VALUES (?, ?, ?, ?, ?)",
                 (uuid_, title, style, grouping, difficulty),
             )
             self.connection.commit()
@@ -827,7 +827,7 @@ class SQLiteDictionary:
     def get_story(self, uuid_: str) -> Optional[Story]:
         try:
             cursor = self.connection.cursor()
-            cursor.execute("SELECT * FROM stories WHERE uuid = ?", (uuid_,))
+            cursor.execute("SELECT * FROM story WHERE uuid = ?", (uuid_,))
             row = cursor.fetchone()
             return Story.from_row(row) if row else None
         except Exception as e:
@@ -837,7 +837,7 @@ class SQLiteDictionary:
     def get_all_stories(self) -> List[Story]:
         try:
             cursor = self.connection.cursor()
-            cursor.execute("SELECT * FROM stories")
+            cursor.execute("SELECT * FROM story")
             return [Story.from_row(row) for row in cursor.fetchall()]
         except Exception as e:
             print(f"[get_all_stories] Exception: {e}")
@@ -846,7 +846,7 @@ class SQLiteDictionary:
     def get_stories_by_grouping(self, grouping: str) -> List[Story]:
         try:
             cursor = self.connection.cursor()
-            cursor.execute("SELECT * FROM stories WHERE grouping = ?", (grouping,))
+            cursor.execute("SELECT * FROM story WHERE grouping = ?", (grouping,))
             return [Story.from_row(row) for row in cursor.fetchall()]
         except Exception as e:
             print(f"[get_stories_by_grouping] Exception: {e}")
@@ -855,7 +855,7 @@ class SQLiteDictionary:
     def get_stories_by_difficulty(self, difficulty: str) -> List[Story]:
         try:
             cursor = self.connection.cursor()
-            cursor.execute("SELECT * FROM stories WHERE difficulty = ?", (difficulty,))
+            cursor.execute("SELECT * FROM story WHERE difficulty = ?", (difficulty,))
             return [Story.from_row(row) for row in cursor.fetchall()]
         except Exception as e:
             print(f"[get_stories_by_difficulty] Exception: {e}")
@@ -889,7 +889,7 @@ class SQLiteDictionary:
                 return 0
             params.append(uuid_)
             cursor.execute(
-                f"UPDATE stories SET {', '.join(updates)} WHERE uuid = ?", params
+                f"UPDATE story SET {', '.join(updates)} WHERE uuid = ?", params
             )
             self.connection.commit()
             return cursor.rowcount
@@ -900,7 +900,7 @@ class SQLiteDictionary:
     def delete_story(self, uuid_: str) -> int:
         try:
             cursor = self.connection.cursor()
-            cursor.execute("DELETE FROM stories WHERE uuid = ?", (uuid_,))
+            cursor.execute("DELETE FROM story WHERE uuid = ?", (uuid_,))
             self.connection.commit()
             return cursor.rowcount
         except Exception as e:
