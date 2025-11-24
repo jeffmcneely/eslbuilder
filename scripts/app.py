@@ -738,14 +738,14 @@ def build_package_db_only():
 @app.route("/api/package_results")
 def get_package_results():
     """Get the overall package results from package_result.json"""
-    # New logic: check for 3 database files and 16 package_*.zip files in PACKAGE_DIR
+    # Check for database files and package files in PACKAGE_DIR
     pkg_dir = Path(PACKAGE_DIR)
     expected_db_files = ["worddb.sqlite", "storydb.sqlite", "testdb.sqlite"]
     db_files = []
     package_files = []
     results = []
     success_count = 0
-    total_expected = 19
+    
     # Check DB files
     for db in expected_db_files:
         db_path = pkg_dir / db
@@ -754,21 +754,20 @@ def get_package_results():
         if status == "success":
             success_count += 1
         results.append({"name": db, "status": status, "size": size})
-    # Check package_*.zip files
-    for i in range(16):
-        zip_name = f"package_{i:02x}.zip" if i < 10 else f"package_{chr(87+i)}0.zip" if i >= 10 else f"package_{i}.zip"
-        # Use hex for 0-9, a-f for 10-15
-        if i < 10:
-            zip_name = f"package_{i}.zip"
-        else:
-            zip_name = f"package_{chr(87+i)}.zip"  # a=10, b=11, ... f=15
-        zip_path = pkg_dir / zip_name
-        size = zip_path.stat().st_size if zip_path.exists() else 0
-        status = "success" if size > 0 else "failed"
-        if status == "success":
-            success_count += 1
-        results.append({"name": zip_name, "status": status, "size": size})
+    
+    # Check for all package_*.zip files
+    if pkg_dir.exists():
+        for zip_path in pkg_dir.glob("package_*.zip"):
+            if zip_path.is_file():
+                size = zip_path.stat().st_size
+                status = "success" if size > 0 else "failed"
+                if status == "success":
+                    success_count += 1
+                results.append({"name": zip_path.name, "status": status, "size": size})
+    
+    total_expected = len(expected_db_files) + len([f for f in pkg_dir.glob("package_*.zip") if f.is_file()]) if pkg_dir.exists() else len(expected_db_files)
     summary = f"{success_count} out of {total_expected} succeeded"
+    
     return jsonify({
         "status": "success",
         "summary": summary,
