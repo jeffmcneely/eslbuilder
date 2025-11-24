@@ -81,7 +81,7 @@ POSTGRES_SCHEMA = [
         PRIMARY KEY (word_uuid, sid, variant),
         FOREIGN KEY (word_uuid) REFERENCES words(uuid) ON DELETE CASCADE
     )""",
-    """CREATE INDEX IF NOT EXISTS idx_moderation_analyzed ON moderation_results(analyzed_at DESC)"""
+    """CREATE INDEX IF NOT EXISTS idx_moderation_analyzed ON moderation_results(analyzed_at DESC)""",
 ]
 
 # Reuse dataclasses from sqlite_dictionary
@@ -91,16 +91,17 @@ from libs.sqlite_dictionary import Flags, Word, ShortDef, Asset, Story, StoryPar
 _schema_initialized = False
 _schema_lock = threading.Lock()
 
+
 def _ensure_schema_once(connection_string: str, logger):
     """Ensure schema exists once per process (thread-safe)."""
     global _schema_initialized
     if _schema_initialized:
         return
-    
+
     with _schema_lock:
         if _schema_initialized:
             return
-        
+
         logger.debug("[_ensure_schema_once] Initializing database schema...")
         conn = psycopg2.connect(connection_string)
         try:
@@ -108,25 +109,36 @@ def _ensure_schema_once(connection_string: str, logger):
                 for stmt in POSTGRES_SCHEMA:
                     cursor.execute(stmt)
                 # Add new columns to existing tables if needed
-                cursor.execute("ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS looks_like_aircraft_carrier BOOLEAN")
-                cursor.execute("ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS looks_like_british_flag BOOLEAN")
-                
+                cursor.execute(
+                    "ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS looks_like_aircraft_carrier BOOLEAN"
+                )
+                cursor.execute(
+                    "ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS looks_like_british_flag BOOLEAN"
+                )
+
                 # Handle image_score column - check if it exists and what type it is
-                cursor.execute("""
+                cursor.execute(
+                    """
                     SELECT column_name, data_type, is_generated, generation_expression 
                     FROM information_schema.columns 
                     WHERE table_name = 'moderation_results' AND column_name = 'image_score'
-                """)
+                """
+                )
                 result = cursor.fetchone()
-                
+
                 if result:
                     column_name, data_type, is_generated, generation_expression = result
-                    if is_generated == 'ALWAYS':
-                        logger.debug("[_ensure_schema_once] image_score is already a generated column")
+                    if is_generated == "ALWAYS":
+                        logger.debug(
+                            "[_ensure_schema_once] image_score is already a generated column"
+                        )
                     else:
-                        logger.info("[_ensure_schema_once] Converting image_score to generated column")
+                        logger.info(
+                            "[_ensure_schema_once] Converting image_score to generated column"
+                        )
                         try:
-                            cursor.execute("""
+                            cursor.execute(
+                                """
                                 ALTER TABLE moderation_results 
                                 ALTER COLUMN image_score SET GENERATED ALWAYS AS (
                                     CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
@@ -135,16 +147,22 @@ def _ensure_schema_once(connection_string: str, logger):
                                     CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
                                     CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
                                 ) STORED
-                            """)
+                            """
+                            )
                         except Exception as e:
-                            logger.warning(f"[_ensure_schema_once] Direct ALTER failed: {e}, recreating column")
+                            logger.warning(
+                                f"[_ensure_schema_once] Direct ALTER failed: {e}, recreating column"
+                            )
                             conn.commit()
-                            
+
                             temp_conn = psycopg2.connect(connection_string)
                             try:
                                 with temp_conn.cursor() as temp_cursor:
-                                    temp_cursor.execute("ALTER TABLE moderation_results DROP COLUMN IF EXISTS image_score")
-                                    temp_cursor.execute("""
+                                    temp_cursor.execute(
+                                        "ALTER TABLE moderation_results DROP COLUMN IF EXISTS image_score"
+                                    )
+                                    temp_cursor.execute(
+                                        """
                                         ALTER TABLE moderation_results 
                                         ADD COLUMN image_score INTEGER GENERATED ALWAYS AS (
                                             CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
@@ -153,19 +171,27 @@ def _ensure_schema_once(connection_string: str, logger):
                                             CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
                                             CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
                                         ) STORED
-                                    """)
+                                    """
+                                    )
                                     temp_conn.commit()
                             except Exception as e2:
-                                logger.error(f"[_ensure_schema_once] Failed to recreate image_score: {e2}")
+                                logger.error(
+                                    f"[_ensure_schema_once] Failed to recreate image_score: {e2}"
+                                )
                                 temp_conn.rollback()
                                 with temp_conn.cursor() as temp_cursor:
-                                    temp_cursor.execute("ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS image_score INTEGER")
+                                    temp_cursor.execute(
+                                        "ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS image_score INTEGER"
+                                    )
                                     temp_conn.commit()
                             finally:
                                 temp_conn.close()
                 else:
-                    logger.debug("[_ensure_schema_once] Adding image_score as generated column")
-                    cursor.execute("""
+                    logger.debug(
+                        "[_ensure_schema_once] Adding image_score as generated column"
+                    )
+                    cursor.execute(
+                        """
                         ALTER TABLE moderation_results 
                         ADD COLUMN image_score INTEGER GENERATED ALWAYS AS (
                             CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
@@ -174,29 +200,36 @@ def _ensure_schema_once(connection_string: str, logger):
                             CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
                             CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
                         ) STORED
-                    """)
-                
+                    """
+                    )
+
                 conn.commit()
         finally:
             conn.close()
-        
+
         _schema_initialized = True
         logger.debug("[_ensure_schema_once] Schema initialization complete")
+
 
 class PostgresDictionary:
     """
     PostgreSQL dictionary with ThreadedConnectionPool for concurrent access.
     Each process maintains its own connection pool.
     """
-    
+
     # Class-level connection pool (one per process)
     _pool: Optional[pool.ThreadedConnectionPool] = None
     _pool_lock = threading.Lock()
-    
-    def __init__(self, connection_string: Optional[str] = None, pool_min: Optional[int] = None, pool_max: Optional[int] = None):
+
+    def __init__(
+        self,
+        connection_string: Optional[str] = None,
+        pool_min: Optional[int] = None,
+        pool_max: Optional[int] = None,
+    ):
         """
         Initialize PostgreSQL connection pool.
-        
+
         Args:
             connection_string: PostgreSQL connection string. If not provided, uses POSTGRES_CONNECTION env var.
             pool_min: Minimum number of connections in pool. Defaults to POSTGRES_POOL_MIN env var or 2.
@@ -204,58 +237,60 @@ class PostgresDictionary:
         """
         self.connection_string = connection_string or os.getenv("POSTGRES_CONNECTION")
         if not self.connection_string:
-            raise ValueError("POSTGRES_CONNECTION environment variable not set and no connection string provided")
-        
+            raise ValueError(
+                "POSTGRES_CONNECTION environment variable not set and no connection string provided"
+            )
+
         self.logger = logging.getLogger(__name__)
-        
+
         # Get pool size configuration
         self.pool_min = pool_min or int(os.getenv("POSTGRES_POOL_MIN", "2"))
         self.pool_max = pool_max or int(os.getenv("POSTGRES_POOL_MAX", "20"))
-        
+
         # Initialize connection pool if not already done
         if PostgresDictionary._pool is None:
             with PostgresDictionary._pool_lock:
                 if PostgresDictionary._pool is None:
-                    self.logger.debug(f"[PostgresDictionary] Creating connection pool (min={self.pool_min}, max={self.pool_max})...")
+                    self.logger.debug(
+                        f"[PostgresDictionary] Creating connection pool (min={self.pool_min}, max={self.pool_max})..."
+                    )
                     PostgresDictionary._pool = pool.ThreadedConnectionPool(
-                        self.pool_min,
-                        self.pool_max,
-                        self.connection_string
+                        self.pool_min, self.pool_max, self.connection_string
                     )
                     self.logger.debug(f"[PostgresDictionary] Connection pool created")
-        
+
         # Ensure schema exists (runs once per process)
         _ensure_schema_once(self.connection_string, self.logger)
         self.logger.debug(f"[PostgresDictionary] Ready")
-    
+
     def _get_connection(self):
         """Get a connection from the pool."""
         if PostgresDictionary._pool is None:
             raise RuntimeError("Connection pool not initialized")
         return PostgresDictionary._pool.getconn()
-    
+
     def _put_connection(self, conn):
         """Return a connection to the pool."""
         if PostgresDictionary._pool is None:
             raise RuntimeError("Connection pool not initialized")
         PostgresDictionary._pool.putconn(conn)
-    
+
     def begin_immediate(self):
         """Start a transaction - returns a connection to be used for the transaction."""
         conn = self._get_connection()
         conn.autocommit = False
         return conn
-    
+
     def commit(self, conn):
         """Commit a transaction and return connection to pool."""
         conn.commit()
         self._put_connection(conn)
-    
+
     def rollback(self, conn):
         """Rollback a transaction and return connection to pool."""
         conn.rollback()
         self._put_connection(conn)
-    
+
     def execute_fetchall(self, query: str, params=None):
         """Execute a query and return all results."""
         conn = self._get_connection()
@@ -265,7 +300,7 @@ class PostgresDictionary:
                 return cursor.fetchall()
         finally:
             self._put_connection(conn)
-    
+
     def execute_fetchone(self, query: str, params=None):
         """Execute a query and return one result."""
         conn = self._get_connection()
@@ -275,7 +310,7 @@ class PostgresDictionary:
                 return cursor.fetchone()
         finally:
             self._put_connection(conn)
-    
+
     def execute(self, query: str, params=None):
         """Execute a query without returning results."""
         conn = self._get_connection()
@@ -285,11 +320,18 @@ class PostgresDictionary:
                 conn.commit()
         finally:
             self._put_connection(conn)
-    
-    def add_word(self, word: str, level: str, functional_label: Optional[str] = None, uuid_: Optional[str] = None, flags: int = 0) -> str:
+
+    def add_word(
+        self,
+        word: str,
+        level: str,
+        functional_label: Optional[str] = None,
+        uuid_: Optional[str] = None,
+        flags: int = 0,
+    ) -> str:
         """
         Add a word to the dictionary.
-        
+
         Returns:
             The UUID of the added word.
         """
@@ -302,7 +344,7 @@ class PostgresDictionary:
                     """INSERT INTO words (word, level, functional_label, uuid, flags) 
                        VALUES (%s, %s, %s, %s, %s)
                        ON CONFLICT (uuid) DO NOTHING""",
-                    (word, level, functional_label, word_uuid, flags)
+                    (word, level, functional_label, word_uuid, flags),
                 )
                 conn.commit()
         except Exception as e:
@@ -312,11 +354,11 @@ class PostgresDictionary:
         finally:
             self._put_connection(conn)
         return word_uuid
-    
+
     def add_shortdef(self, word_uuid: str, definition: str) -> int:
         """
         Add a short definition for a word.
-        
+
         Returns:
             The ID of the added definition.
         """
@@ -328,18 +370,18 @@ class PostgresDictionary:
                        VALUES (%s, %s)
                        ON CONFLICT (uuid, definition) DO NOTHING
                        RETURNING id""",
-                    (word_uuid, definition)
+                    (word_uuid, definition),
                 )
                 result = cursor.fetchone()
                 conn.commit()
-                
+
                 if result:
                     return result[0]
                 else:
                     # If it was a duplicate, fetch the existing ID
                     cursor.execute(
                         "SELECT id FROM shortdef WHERE uuid = %s AND definition = %s",
-                        (word_uuid, definition)
+                        (word_uuid, definition),
                     )
                     result = cursor.fetchone()
                     return result[0] if result else -1
@@ -349,16 +391,18 @@ class PostgresDictionary:
             raise
         finally:
             self._put_connection(conn)
-    
-    def add_external_asset(self, word_uuid: str, assetgroup: str, sid: int, package: str, filename: str):
+
+    def add_external_asset(
+        self, word_uuid: str, assetgroup: str, sid: int, package: str, filename: str
+    ):
         """
         DEPRECATED: Add an external asset record.
-        
+
         This method is deprecated. Assets are now stored in the filesystem with predictable
         naming conventions and discovered via filesystem scanning during packaging.
         The external_assets table is maintained only for backwards compatibility with
         legacy database stats/query views.
-        
+
         Do not use this method for new code. Assets should be written directly to the
         filesystem using naming conventions: word_{uuid}_0.ext, shortdef_{uuid}_{id}.ext, etc.
         """
@@ -367,7 +411,7 @@ class PostgresDictionary:
             "with predictable naming (word_{uuid}_0.ext, shortdef_{uuid}_{id}.ext, etc.). "
             "The external_assets table is read-only for legacy views.",
             DeprecationWarning,
-            stacklevel=2
+            stacklevel=2,
         )
         conn = self._get_connection()
         try:
@@ -377,7 +421,7 @@ class PostgresDictionary:
                        VALUES (%s, %s, %s, %s, %s)
                        ON CONFLICT (uuid, assetgroup, sid) 
                        DO UPDATE SET package = EXCLUDED.package, filename = EXCLUDED.filename""",
-                    (word_uuid, assetgroup, sid, package, filename)
+                    (word_uuid, assetgroup, sid, package, filename),
                 )
                 conn.commit()
         except Exception as e:
@@ -386,54 +430,51 @@ class PostgresDictionary:
             raise
         finally:
             self._put_connection(conn)
-    
+
     def get_word_by_uuid(self, word_uuid: str) -> Optional[Word]:
         """Get a word by its UUID."""
-        row = self.execute_fetchone(
-            "SELECT * FROM words WHERE uuid = %s",
-            (word_uuid,)
-        )
+        row = self.execute_fetchone("SELECT * FROM words WHERE uuid = %s", (word_uuid,))
         return Word.from_row(row) if row else None
-    
+
     def get_word_by_text(self, word: str) -> Optional[Word]:
         """Get a word by its text."""
-        row = self.execute_fetchone(
-            "SELECT * FROM words WHERE word = %s",
-            (word,)
-        )
+        row = self.execute_fetchone("SELECT * FROM words WHERE word = %s", (word,))
         return Word.from_row(row) if row else None
 
     def get_uuids(self, word: str) -> List[str]:
         """Return a list of UUIDs matching the given word text."""
         try:
-            rows = self.execute_fetchall("SELECT uuid FROM words WHERE word = %s", (word,))
+            rows = self.execute_fetchall(
+                "SELECT uuid FROM words WHERE word = %s", (word,)
+            )
             return [r["uuid"] for r in rows]
         except Exception as e:
             self.logger.warning(f"[get_uuids] Exception: {e}")
             return []
-    
+
     def get_shortdefs(self, word_uuid: str) -> List[ShortDef]:
         """Get all short definitions for a word."""
         rows = self.execute_fetchall(
-            "SELECT * FROM shortdef WHERE uuid = %s ORDER BY id",
-            (word_uuid,)
+            "SELECT * FROM shortdef WHERE uuid = %s ORDER BY id", (word_uuid,)
         )
         return [ShortDef.from_row(row) for row in rows]
-    
-    def get_external_assets(self, word_uuid: str, assetgroup: Optional[str] = None) -> List[Asset]:
+
+    def get_external_assets(
+        self, word_uuid: str, assetgroup: Optional[str] = None
+    ) -> List[Asset]:
         """Get external assets for a word."""
         if assetgroup:
             rows = self.execute_fetchall(
                 "SELECT * FROM external_assets WHERE uuid = %s AND assetgroup = %s ORDER BY sid",
-                (word_uuid, assetgroup)
+                (word_uuid, assetgroup),
             )
         else:
             rows = self.execute_fetchall(
                 "SELECT * FROM external_assets WHERE uuid = %s ORDER BY assetgroup, sid",
-                (word_uuid,)
+                (word_uuid,),
             )
         return [Asset.from_row(row) for row in rows]
-    
+
     def get_all_words(self, limit: Optional[int] = None) -> List[Word]:
         """Get all words in the dictionary."""
         query = "SELECT * FROM words ORDER BY word"
@@ -441,22 +482,22 @@ class PostgresDictionary:
             query += f" LIMIT {limit}"
         rows = self.execute_fetchall(query)
         return [Word.from_row(row) for row in rows]
-    
+
     def get_word_count(self) -> int:
         """Get the total number of words."""
         row = self.execute_fetchone("SELECT COUNT(*) as count FROM words")
-        return row['count'] if row else 0
-    
+        return row["count"] if row else 0
+
     def get_shortdef_count(self) -> int:
         """Get the total number of short definitions."""
         row = self.execute_fetchone("SELECT COUNT(*) as count FROM shortdef")
-        return row['count'] if row else 0
-    
+        return row["count"] if row else 0
+
     def get_asset_count(self) -> int:
         """Get the total number of external assets."""
         row = self.execute_fetchone("SELECT COUNT(*) as count FROM external_assets")
-        return row['count'] if row else 0
-    
+        return row["count"] if row else 0
+
     def get_asset_count_by_group(self) -> dict:
         """Get asset counts grouped by assetgroup."""
         rows = self.execute_fetchall(
@@ -464,33 +505,15 @@ class PostgresDictionary:
                FROM external_assets 
                GROUP BY assetgroup"""
         )
-        return {row['assetgroup']: row['count'] for row in rows}
+        return {row["assetgroup"]: row["count"] for row in rows}
 
     def get_asset_count_by_package(self) -> dict:
         """Get asset counts grouped by package id."""
         rows = self.execute_fetchall(
             "SELECT package, COUNT(*) as count FROM external_assets GROUP BY package"
         )
-        return {row['package']: row['count'] for row in rows}
-    
-    def delete_word(self, word_uuid: str):
-        """Delete a word and all its related data (cascading)."""
-        self.execute("DELETE FROM words WHERE uuid = %s", (word_uuid,))
-    
-    def clear_all_data(self):
-        """Clear all data from the database."""
-        conn = self._get_connection()
-        try:
-            with conn.cursor() as cursor:
-                cursor.execute("DELETE FROM story_paragraphs")
-                cursor.execute("DELETE FROM stories")
-                cursor.execute("DELETE FROM external_assets")
-                cursor.execute("DELETE FROM shortdef")
-                cursor.execute("DELETE FROM words")
-                conn.commit()
-        finally:
-            self._put_connection(conn)
-    
+        return {row["package"]: row["count"] for row in rows}
+
     def get_words_with_definitions(self, limit: Optional[int] = None) -> List[tuple]:
         """Get words with their definitions."""
         query = """
@@ -503,27 +526,35 @@ class PostgresDictionary:
         """
         if limit:
             query += f" LIMIT {limit}"
-        
+
         rows = self.execute_fetchall(query)
         result = []
         for row in rows:
             word = Word(
-                word=row['word'],
-                functional_label=row['functional_label'],
-                uuid=row['uuid'],
-                flags=row['flags'] or 0
+                word=row["word"],
+                functional_label=row["functional_label"],
+                uuid=row["uuid"],
+                flags=row["flags"] or 0,
             )
-            definitions = row['definitions'] or []
+            definitions = row["definitions"] or []
             result.append((word, definitions))
         return result
-    
-    def get_all_definitions_with_words(self, limit: Optional[int] = None, offset: Optional[int] = None, starting_letter: Optional[str] = None, level: Optional[str] = None, function_label: Optional[str] = None, min_score: Optional[int] = None) -> List[dict]:
+
+    def get_all_definitions_with_words(
+        self,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+        starting_letter: Optional[str] = None,
+        level: Optional[str] = None,
+        function_label: Optional[str] = None,
+        min_score: Optional[int] = None,
+    ) -> List[dict]:
         """
         Get all definitions with their word data in a single optimized query.
-        
+
         This eliminates the N+1 query problem when iterating through all words
         and their definitions (e.g., in the moderator page or asset generation).
-        
+
         Args:
             limit: Maximum number of rows to return
             offset: Number of rows to skip
@@ -531,7 +562,7 @@ class PostgresDictionary:
             level: Filter by CEFR level (e.g., 'a1', 'a2', 'b1', 'b2', 'c1', 'c2')
             function_label: Filter by function label (e.g., noun, verb, adjective, adverb)
             min_score: Minimum moderation score (filters for definitions with images scoring >= this value)
-        
+
         Returns:
             List of dicts with keys: uuid, word, functional_label, flags, level, def_id, definition
         """
@@ -556,7 +587,7 @@ class PostgresDictionary:
         params = []
         conditions = []
         if starting_letter:
-            if starting_letter == '-':
+            if starting_letter == "-":
                 conditions.append("LOWER(SUBSTRING(w.word, 1, 1)) !~ '^[a-z]$'")
             else:
                 conditions.append("LOWER(SUBSTRING(w.word, 1, 1)) = %s")
@@ -578,17 +609,23 @@ class PostgresDictionary:
         if offset:
             query += f" OFFSET {offset}"
         return self.execute_fetchall(query, tuple(params) if params else None)
-    
-    def count_definitions_with_words(self, starting_letter: Optional[str] = None, level: Optional[str] = None, function_label: Optional[str] = None, min_score: Optional[int] = None) -> int:
+
+    def count_definitions_with_words(
+        self,
+        starting_letter: Optional[str] = None,
+        level: Optional[str] = None,
+        function_label: Optional[str] = None,
+        min_score: Optional[int] = None,
+    ) -> int:
         """
         Count definitions with their word data matching the given filters.
-        
+
         Args:
             starting_letter: Filter by starting letter (a-z) or '-' for non-alphabetic
             level: Filter by CEFR level (e.g., 'a1', 'a2', 'b1', 'b2', 'c1', 'c2')
             function_label: Filter by function label (e.g., noun, verb, adjective, adverb)
             min_score: Minimum moderation score (filters for definitions with images scoring >= this value)
-        
+
         Returns:
             Count of matching definitions
         """
@@ -609,7 +646,7 @@ class PostgresDictionary:
         params = []
         conditions = []
         if starting_letter:
-            if starting_letter == '-':
+            if starting_letter == "-":
                 conditions.append("LOWER(SUBSTRING(w.word, 1, 1)) !~ '^[a-z]$'")
             else:
                 conditions.append("LOWER(SUBSTRING(w.word, 1, 1)) = %s")
@@ -625,11 +662,13 @@ class PostgresDictionary:
             params.append(min_score)
         if conditions:
             query += " WHERE " + " AND ".join(conditions)
-        
+
         row = self.execute_fetchone(query, tuple(params) if params else None)
-        return row['count'] if row else 0
-    
-    def get_words_needing_assets(self, assetgroup: str, limit: Optional[int] = None) -> List[str]:
+        return row["count"] if row else 0
+
+    def get_words_needing_assets(
+        self, assetgroup: str, limit: Optional[int] = None
+    ) -> List[str]:
         """Get UUIDs of words that don't have a specific asset type."""
         query = """
             SELECT DISTINCT w.uuid
@@ -641,11 +680,13 @@ class PostgresDictionary:
         """
         if limit:
             query += f" LIMIT {limit}"
-        
+
         rows = self.execute_fetchall(query, (assetgroup,))
-        return [row['uuid'] for row in rows]
-    
-    def get_definitions_needing_assets(self, assetgroup: str, limit: Optional[int] = None) -> List[tuple]:
+        return [row["uuid"] for row in rows]
+
+    def get_definitions_needing_assets(
+        self, assetgroup: str, limit: Optional[int] = None
+    ) -> List[tuple]:
         """Get (uuid, definition_id) pairs that don't have a specific asset type."""
         query = """
             SELECT DISTINCT s.uuid, s.id
@@ -657,17 +698,17 @@ class PostgresDictionary:
         """
         if limit:
             query += f" LIMIT {limit}"
-        
+
         rows = self.execute_fetchall(query, (assetgroup,))
-        return [(row['uuid'], row['id']) for row in rows]
-    
+        return [(row["uuid"], row["id"]) for row in rows]
+
     def batch_add_words(self, words: List[tuple]) -> int:
         """
         Add multiple words in a single transaction.
-        
+
         Args:
             words: List of (word, functional_label, uuid, flags) tuples
-        
+
         Returns:
             Number of words added
         """
@@ -678,7 +719,7 @@ class PostgresDictionary:
                     """INSERT INTO words (word, functional_label, uuid, flags)
                        VALUES (%s, %s, %s, %s)
                        ON CONFLICT (uuid) DO NOTHING""",
-                    words
+                    words,
                 )
                 count = cursor.rowcount
                 conn.commit()
@@ -689,14 +730,14 @@ class PostgresDictionary:
             raise
         finally:
             self._put_connection(conn)
-    
+
     def batch_add_shortdefs(self, definitions: List[tuple]) -> int:
         """
         Add multiple short definitions in a single transaction.
-        
+
         Args:
             definitions: List of (uuid, definition) tuples
-        
+
         Returns:
             Number of definitions added
         """
@@ -707,7 +748,7 @@ class PostgresDictionary:
                     """INSERT INTO shortdef (uuid, definition)
                        VALUES (%s, %s)
                        ON CONFLICT (uuid, definition) DO NOTHING""",
-                    definitions
+                    definitions,
                 )
                 count = cursor.rowcount
                 conn.commit()
@@ -718,16 +759,11 @@ class PostgresDictionary:
             raise
         finally:
             self._put_connection(conn)
-    
-    def update_word_flags(self, word_uuid: str, flags: int):
-        """Update the flags for a word."""
-        self.execute(
-            "UPDATE words SET flags = %s WHERE uuid = %s",
-            (flags, word_uuid)
-        )
-    
+
     # Story-related methods
-    def add_story(self, story_uuid: str, title: str, style: str, grouping: str, difficulty: str):
+    def add_story(
+        self, story_uuid: str, title: str, style: str, grouping: str, difficulty: str
+    ):
         """Add a story to the database."""
         conn = self._get_connection()
         try:
@@ -740,14 +776,15 @@ class PostgresDictionary:
                            style = EXCLUDED.style,
                            grouping = EXCLUDED.grouping,
                            difficulty = EXCLUDED.difficulty""",
-                    (story_uuid, title, style, grouping, difficulty)
+                    (story_uuid, title, style, grouping, difficulty),
                 )
                 conn.commit()
         finally:
             self._put_connection(conn)
-    
-    def add_story_paragraph(self, story_uuid: str, paragraph_index: int, 
-                           paragraph_title: str, content: str):
+
+    def add_story_paragraph(
+        self, story_uuid: str, paragraph_index: int, paragraph_title: str, content: str
+    ):
         """Add a paragraph to a story."""
         conn = self._get_connection()
         try:
@@ -759,35 +796,34 @@ class PostgresDictionary:
                        ON CONFLICT (story_uuid, paragraph_index) DO UPDATE SET 
                            paragraph_title = EXCLUDED.paragraph_title,
                            content = EXCLUDED.content""",
-                    (story_uuid, paragraph_index, paragraph_title, content)
+                    (story_uuid, paragraph_index, paragraph_title, content),
                 )
                 conn.commit()
         finally:
             self._put_connection(conn)
-    
+
     def get_story(self, story_uuid: str) -> Optional[Story]:
         """Get a story by its UUID."""
         row = self.execute_fetchone(
-            "SELECT * FROM stories WHERE uuid = %s",
-            (story_uuid,)
+            "SELECT * FROM stories WHERE uuid = %s", (story_uuid,)
         )
         return Story.from_row(row) if row else None
-    
+
     def get_story_paragraphs(self, story_uuid: str) -> List[StoryParagraph]:
         """Get all paragraphs for a story."""
         rows = self.execute_fetchall(
             """SELECT * FROM story_paragraphs 
                WHERE story_uuid = %s 
                ORDER BY paragraph_index""",
-            (story_uuid,)
+            (story_uuid,),
         )
         return [StoryParagraph.from_row(row) for row in rows]
-    
+
     def get_all_stories(self) -> List[Story]:
         """Get all stories."""
         rows = self.execute_fetchall("SELECT * FROM stories ORDER BY title")
         return [Story.from_row(row) for row in rows]
-    
+
     def add_story_word(self, story_uuid: str, word_uuid: str, paragraph_index: int):
         """Add a word reference to a story."""
         conn = self._get_connection()
@@ -797,19 +833,19 @@ class PostgresDictionary:
                     """INSERT INTO story_words (story_uuid, word_uuid, paragraph_index)
                        VALUES (%s, %s, %s)
                        ON CONFLICT DO NOTHING""",
-                    (story_uuid, word_uuid, paragraph_index)
+                    (story_uuid, word_uuid, paragraph_index),
                 )
                 conn.commit()
         finally:
             self._put_connection(conn)
-    
+
     def batch_add_story_words(self, story_words: List[tuple]) -> int:
         """
         Add multiple story word references in a single transaction.
-        
+
         Args:
             story_words: List of (story_uuid, word_uuid, paragraph_index) tuples
-        
+
         Returns:
             Number of story words added
         """
@@ -820,7 +856,7 @@ class PostgresDictionary:
                     """INSERT INTO story_words (story_uuid, word_uuid, paragraph_index)
                        VALUES (%s, %s, %s)
                        ON CONFLICT DO NOTHING""",
-                    story_words
+                    story_words,
                 )
                 count = cursor.rowcount
                 conn.commit()
@@ -831,7 +867,7 @@ class PostgresDictionary:
             raise
         finally:
             self._put_connection(conn)
-    
+
     def get_story_words(self, story_uuid: str) -> List[dict]:
         """Get all word UUIDs and paragraph indices for a story."""
         rows = self.execute_fetchall(
@@ -839,25 +875,27 @@ class PostgresDictionary:
                FROM story_words 
                WHERE story_uuid = %s 
                ORDER BY paragraph_index, word_uuid""",
-            (story_uuid,)
+            (story_uuid,),
         )
-        return [{"word_uuid": row["word_uuid"], "paragraph_index": row["paragraph_index"]} for row in rows]
-    
+        return [
+            {"word_uuid": row["word_uuid"], "paragraph_index": row["paragraph_index"]}
+            for row in rows
+        ]
+
     def delete_story_words(self, story_uuid: str) -> int:
         """Delete all word references for a story."""
         conn = self._get_connection()
         try:
             with conn.cursor() as cursor:
                 cursor.execute(
-                    "DELETE FROM story_words WHERE story_uuid = %s",
-                    (story_uuid,)
+                    "DELETE FROM story_words WHERE story_uuid = %s", (story_uuid,)
                 )
                 count = cursor.rowcount
                 conn.commit()
                 return count
         finally:
             self._put_connection(conn)
-    
+
     def delete_story(self, story_uuid: str) -> bool:
         """
         Delete a story and all associated data (paragraphs and word references).
@@ -869,37 +907,34 @@ class PostgresDictionary:
                 # Check if story exists
                 cursor.execute(
                     "SELECT COUNT(*) as count FROM stories WHERE uuid = %s",
-                    (story_uuid,)
+                    (story_uuid,),
                 )
                 result = cursor.fetchone()
                 if not result or result[0] == 0:
                     return False
-                
+
                 # Delete story (CASCADE will handle paragraphs and word references)
-                cursor.execute(
-                    "DELETE FROM stories WHERE uuid = %s",
-                    (story_uuid,)
-                )
+                cursor.execute("DELETE FROM stories WHERE uuid = %s", (story_uuid,))
                 conn.commit()
                 return True
         finally:
             self._put_connection(conn)
-    
+
     def upsert_moderation_result(
-        self, 
-        word_uuid: str, 
-        sid: int, 
+        self,
+        word_uuid: str,
+        sid: int,
         variant: int,
         represents: Optional[bool] = None,
         multiple: Optional[bool] = None,
         offensive: Optional[bool] = None,
         aircraft_carrier: Optional[bool] = None,
-        british_flag: Optional[bool] = None
+        british_flag: Optional[bool] = None,
     ):
         """
         Insert or update moderation result for an image.
         Uses COALESCE to preserve existing non-null values when updating.
-        
+
         Args:
             word_uuid: Word UUID
             sid: Short definition ID
@@ -925,8 +960,21 @@ class PostgresDictionary:
                            looks_like_aircraft_carrier = COALESCE(%s, moderation_results.looks_like_aircraft_carrier),
                            looks_like_british_flag = COALESCE(%s, moderation_results.looks_like_british_flag),
                            analyzed_at = NOW()""",
-                    (word_uuid, sid, variant, represents, multiple, offensive, aircraft_carrier, british_flag,
-                     represents, multiple, offensive, aircraft_carrier, british_flag)
+                    (
+                        word_uuid,
+                        sid,
+                        variant,
+                        represents,
+                        multiple,
+                        offensive,
+                        aircraft_carrier,
+                        british_flag,
+                        represents,
+                        multiple,
+                        offensive,
+                        aircraft_carrier,
+                        british_flag,
+                    ),
                 )
                 conn.commit()
         except Exception as e:
@@ -935,16 +983,11 @@ class PostgresDictionary:
             raise
         finally:
             self._put_connection(conn)
-    
-    def delete_moderation_result(
-        self,
-        word_uuid: str,
-        sid: int,
-        variant: int
-    ):
+
+    def delete_moderation_result(self, word_uuid: str, sid: int, variant: int):
         """
         Delete a moderation result for an image.
-        
+
         Args:
             word_uuid: Word UUID
             sid: Short definition ID
@@ -956,17 +999,19 @@ class PostgresDictionary:
                 cursor.execute(
                     """DELETE FROM moderation_results 
                        WHERE word_uuid = %s AND sid = %s AND variant = %s""",
-                    (word_uuid, sid, variant)
+                    (word_uuid, sid, variant),
                 )
                 conn.commit()
-                self.logger.debug(f"[delete_moderation_result] Deleted moderation result for {word_uuid}/{sid}/{variant}")
+                self.logger.debug(
+                    f"[delete_moderation_result] Deleted moderation result for {word_uuid}/{sid}/{variant}"
+                )
         except Exception as e:
             self.logger.error(f"[delete_moderation_result] Exception: {e}")
             conn.rollback()
             raise
         finally:
             self._put_connection(conn)
-    
+
     def delete_all_moderation_results(self):
         """
         Delete all rows from moderation_results table.
@@ -977,7 +1022,9 @@ class PostgresDictionary:
                 cursor.execute("DELETE FROM moderation_results")
                 deleted_count = cursor.rowcount
                 conn.commit()
-                self.logger.debug(f"[delete_all_moderation_results] Deleted {deleted_count} moderation results")
+                self.logger.debug(
+                    f"[delete_all_moderation_results] Deleted {deleted_count} moderation results"
+                )
                 return deleted_count
         except Exception as e:
             self.logger.error(f"[delete_all_moderation_results] Exception: {e}")
@@ -985,14 +1032,14 @@ class PostgresDictionary:
             raise
         finally:
             self._put_connection(conn)
-    
+
     def get_recent_moderation_results(self, limit: int = 100) -> List[dict]:
         """
         Get recent moderation results with word and definition info.
-        
+
         Args:
             limit: Maximum number of results to return
-            
+
         Returns:
             List of dicts with filename, word, definition, and moderation results
         """
@@ -1016,43 +1063,44 @@ class PostgresDictionary:
                LEFT JOIN shortdef sd ON mr.word_uuid = sd.uuid AND mr.sid = sd.id
                ORDER BY mr.analyzed_at DESC
                LIMIT %s""",
-            (limit,)
+            (limit,),
         )
-        
+
         results = []
         for row in rows:
             # Reconstruct filename from components with subdirectory
             # Assume .png extension since we don't store it
-            filename = f"image/image_{row['word_uuid']}_{row['sid']}_{row['variant']}.png"
-            results.append({
-                'filename': filename,
-                'uuid': row['word_uuid'],
-                'sid': row['sid'],
-                'variant': row['variant'],
-                'word': row['word'],
-                'functional_label': row['functional_label'],
-                'definition': row['definition'],
-                'represents_word_def': row['represents_word_def'],
-                'has_multiple_objects': row['has_multiple_objects'],
-                'is_offensive': row['is_offensive'],
-                'looks_like_aircraft_carrier': row['looks_like_aircraft_carrier'],
-                'looks_like_british_flag': row['looks_like_british_flag'],
-                'image_score': row['image_score'],
-                'analyzed_at': row['analyzed_at'].isoformat() if row['analyzed_at'] else None
-            })
-        
+            filename = (
+                f"image/image_{row['word_uuid']}_{row['sid']}_{row['variant']}.png"
+            )
+            results.append(
+                {
+                    "filename": filename,
+                    "uuid": row["word_uuid"],
+                    "sid": row["sid"],
+                    "variant": row["variant"],
+                    "word": row["word"],
+                    "functional_label": row["functional_label"],
+                    "definition": row["definition"],
+                    "represents_word_def": row["represents_word_def"],
+                    "has_multiple_objects": row["has_multiple_objects"],
+                    "is_offensive": row["is_offensive"],
+                    "looks_like_aircraft_carrier": row["looks_like_aircraft_carrier"],
+                    "looks_like_british_flag": row["looks_like_british_flag"],
+                    "image_score": row["image_score"],
+                    "analyzed_at": (
+                        row["analyzed_at"].isoformat() if row["analyzed_at"] else None
+                    ),
+                }
+            )
+
         return results
-    
+
     def count_moderated_images(self) -> int:
         """Count total number of moderated images."""
         row = self.execute_fetchone("SELECT COUNT(*) as count FROM moderation_results")
-        return row['count'] if row else 0
-    
-    def vacuum(self):
-        """PostgreSQL doesn't need explicit VACUUM in normal operation."""
-        # PostgreSQL auto-vacuum handles this
-        pass
-    
+        return row["count"] if row else 0
+
     def close(self):
         """
         No-op for pooled connections. Connection pool persists for process lifetime.
@@ -1060,7 +1108,7 @@ class PostgresDictionary:
         """
         # Do nothing - pool is managed at class level and should persist
         pass
-    
+
     @classmethod
     def close_pool(cls):
         """Class method to close the connection pool. Call on application shutdown."""
