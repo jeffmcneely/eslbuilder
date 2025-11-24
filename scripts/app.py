@@ -1376,6 +1376,9 @@ def api_celery_status():
                     "eta": task.get("eta", "unknown"),
                 })
         
+        # Limit to first 10 scheduled tasks
+        formatted_scheduled = formatted_scheduled[:10]
+
         # Format reserved/pending tasks
         formatted_reserved = []
         for worker, tasks in reserved_tasks.items():
