@@ -211,12 +211,32 @@ function loadDownloadFiles() {
         
         // Display package files
         if (data.package_files && data.package_files.length > 0) {
-            var pkgHtml = '<div class="mb-2">';
-            pkgHtml += '<button id="create-bundle-btn" class="btn btn-sm btn-success mb-2">';
-            pkgHtml += '<i class="bi bi-file-zip"></i> Create Bundle</button>';
-            pkgHtml += '</div>';
-            pkgHtml += '<div class="d-flex flex-wrap gap-1">';
+            var pkgHtml = '<div class="d-flex flex-wrap gap-1">';
+            
+            // Check for bundle zip files (bundle_*.zip)
+            var bundleFiles = data.package_files.filter(function(file) {
+                return file.startsWith('bundle_');
+            });
+            
+            // Display bundle files prominently at the top
+            if (bundleFiles.length > 0) {
+                pkgHtml += '<div class="mb-3 w-100">';
+                pkgHtml += '<h6 class="mb-2"><i class="bi bi-file-zip-fill text-success"></i> Complete Bundle</h6>';
+                bundleFiles.forEach(function(file) {
+                    pkgHtml += '<a href="/download_file/' + file + '" class="btn btn-success me-2 mb-1" id="bundle-download-link">';
+                    pkgHtml += '<i class="bi bi-download"></i> Download ' + file + '</a>';
+                });
+                pkgHtml += '</div>';
+                pkgHtml += '<h6 class="mb-2 w-100">Individual Packages</h6>';
+            }
+            
+            // Display individual package files
             data.package_files.forEach(function(file) {
+                // Skip bundle files as they're shown above
+                if (file.startsWith('bundle_')) {
+                    return;
+                }
+                
                 // Extract short label from filename (e.g., "package_a0.zip" -> "a0")
                 var label = file.replace('package_', '').replace('.zip', '');
                 pkgHtml += '<a href="/download_file/' + file + '" class="btn btn-sm btn-outline-primary">';
@@ -224,43 +244,6 @@ function loadDownloadFiles() {
             });
             pkgHtml += '</div>';
             $('#package-files-container').html(pkgHtml);
-            
-            // Add click handler for create bundle
-            $('#create-bundle-btn').click(function(e) {
-                e.preventDefault();
-                
-                var btn = $(this);
-                btn.prop('disabled', true).html('<i class="bi bi-hourglass-split"></i> Creating bundle...');
-                
-                $.post('/api/create_bundle', function(response) {
-                    if (response.status === 'success') {
-                        btn.html('<i class="bi bi-check-circle"></i> Bundle created!');
-                        
-                        // Trigger download
-                        var link = document.createElement('a');
-                        link.href = '/download_file/' + response.filename;
-                        link.download = response.filename;
-                        document.body.appendChild(link);
-                        link.click();
-                        document.body.removeChild(link);
-                        
-                        // Reset button after 2 seconds
-                        setTimeout(function() {
-                            btn.prop('disabled', false).html('<i class="bi bi-file-zip"></i> Create Bundle');
-                        }, 2000);
-                    } else {
-                        alert('Error creating bundle: ' + (response.error || 'Unknown error'));
-                        btn.prop('disabled', false).html('<i class="bi bi-file-zip"></i> Create Bundle');
-                    }
-                }).fail(function(xhr) {
-                    var error = 'Failed to create bundle';
-                    if (xhr.responseJSON && xhr.responseJSON.error) {
-                        error = xhr.responseJSON.error;
-                    }
-                    alert('Error: ' + error);
-                    btn.prop('disabled', false).html('<i class="bi bi-file-zip"></i> Create Bundle');
-                });
-            });
         } else {
             $('#package-files-container').html('<p class="text-muted">No package files available</p>');
         }

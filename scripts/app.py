@@ -804,70 +804,38 @@ def get_download_files():
         if pkg_dir.exists():
             # Look for db.sqlite in package directory
             db_files = [f.name for f in pkg_dir.glob("*.sqlite") if f.is_file()]
+            # Include both package_*.zip and bundle_*.zip files
             package_files = [f.name for f in pkg_dir.glob("package_*.zip") if f.is_file()]
+            bundle_files = [f.name for f in pkg_dir.glob("bundle_*.zip") if f.is_file()]
+            # Combine and sort (bundles first, then packages)
+            package_files = sorted(bundle_files) + sorted(package_files)
         
         return jsonify({
             "status": "success",
             "db_files": sorted(db_files),
-            "package_files": sorted(package_files)
+            "package_files": package_files
         })
     except Exception as e:
         return jsonify({"status": "error", "error": str(e)}), 500
 
 @app.route("/api/create_bundle", methods=["POST"])
 def create_bundle():
-    """Create a timestamped zip bundle of all files in PACKAGE_DIR"""
+    """Create a timestamped zip bundle of all files in PACKAGE_DIR (async via Celery)"""
     try:
-        from datetime import datetime
-        import tempfile
-        
-        # Generate timestamped filename
-        now = datetime.now()
-        bundle_filename = f"bundle_{now.strftime('%Y%m%d_%H%M')}.zip"
-        
-        # Create temporary zip file
-        temp_dir = tempfile.mkdtemp()
-        temp_zip_path = os.path.join(temp_dir, bundle_filename)
-        
-        pkg_dir = Path(PACKAGE_DIR)
-        if not pkg_dir.exists():
-            return jsonify({"status": "error", "error": "Package directory does not exist"}), 404
-        
-        # Create zip file with all contents of PACKAGE_DIR
-        with zipfile.ZipFile(temp_zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
-            file_count = 0
-            for file_path in pkg_dir.rglob('*'):
-                if file_path.is_file():
-                    # Add file to zip with relative path
-                    arcname = file_path.relative_to(pkg_dir)
-                    zipf.write(file_path, arcname)
-                    file_count += 1
-        
-        if file_count == 0:
-            return jsonify({"status": "error", "error": "No files found in package directory"}), 404
-        
-        # Move temp zip to package directory
-        final_zip_path = pkg_dir / bundle_filename
-        if final_zip_path.exists():
-            final_zip_path.unlink()
-        
-        import shutil
-        shutil.move(temp_zip_path, final_zip_path)
-        
-        # Clean up temp directory
-        try:
-            os.rmdir(temp_dir)
-        except:
-            pass
+        # Enqueue task using send_task with full task name and highest priority
+        task = celery.send_task(
+            "scripts.celery_tasks.create_bundle_task",
+            kwargs={"package_dir": PACKAGE_DIR},
+            priority=5  # Highest priority (0-5 scale)
+        )
         
         return jsonify({
-            "status": "success",
-            "filename": bundle_filename,
-            "file_count": file_count,
-            "size": final_zip_path.stat().st_size
+            "status": "started",
+            "message": "Bundle creation started",
+            "task_id": task.id
         })
     except Exception as e:
-        logger.error(f"Error creating bundle: {e}", exc_info=True)
+        logger.error(f"Error enqueueing bundle creation: {e}", exc_info=True)
         return jsonify({"status": "error", "error": str(e)}), 500
 
 @app.route("/download")
@@ -1235,6 +1203,32 @@ def database_management():
 def celery_status_page():
     """Celery queue status page with auto-refresh."""
     return render_template("celery_status.html")
+
+
+@app.route("/api/celery_task_result/<task_id>")
+def api_celery_task_result(task_id):
+    """API endpoint to get the result of a specific Celery task."""
+    try:
+        from celery.result import AsyncResult
+        task_result = AsyncResult(task_id, app=celery)
+        
+        response = {
+            "task_id": task_id,
+            "state": task_result.state,
+            "result": task_result.result if task_result.ready() else None,
+        }
+        
+        # Include progress info if available
+        if task_result.state == 'PROGRESS':
+            response["result"] = task_result.info
+        
+        return jsonify(response)
+    except Exception as e:
+        return jsonify({
+            "task_id": task_id,
+            "state": "UNKNOWN",
+            "error": str(e)
+        }), 500
 
 
 @app.route("/api/celery_status")

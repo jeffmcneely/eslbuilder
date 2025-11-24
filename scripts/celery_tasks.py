@@ -1557,6 +1557,7 @@ def package_all_assets(
     import glob
     import json
     import time
+    from celery import chord
     
     start_time = time.time()
     logger.info("Starting parallel asset packaging for all letter groups")
@@ -1579,25 +1580,38 @@ def package_all_assets(
     
     logger.info(f"Launching {len(letter_groups)} parallel packaging tasks")
     
+    # Collect all subtasks for the chord
+    packaging_tasks = []
     for letter in letter_groups:
-        task = package_asset_group.delay(letter, asset_dir, package_dir, db_path)
-        tasks[letter] = task.id
-        logger.info(f"Launched task for letter '{letter}': {task.id}")
+        task = package_asset_group.signature((letter, asset_dir, package_dir, db_path))
+        packaging_tasks.append(task)
+        logger.info(f"Queued packaging task for letter '{letter}'")
     
-    logger.info(f"All {len(letter_groups)} packaging tasks launched")
+    # Also include database export task
+    logger.info("Queuing database export task (PostgreSQL -> SQLite)")
+    export_task = export_database_tables.signature((db_path, asset_dir))
+    packaging_tasks.append(export_task)
     
-    # Also launch database export task to dump PostgreSQL to SQLite
-    logger.info("Launching database export task (PostgreSQL -> SQLite)")
-    export_task = export_database_tables.delay(db_path, asset_dir)
-    logger.info(f"Launched database export task: {export_task.id}")
+    # Use chord to run all packaging tasks in parallel, then create bundle when all complete
+    logger.info(f"Creating chord with {len(packaging_tasks)} tasks, followed by bundle creation")
+    callback = create_bundle_task.s(package_dir).set(priority=5)
+    chord_result = chord(packaging_tasks)(callback)
+    
+    logger.info(f"All {len(letter_groups)} packaging tasks + database export launched with bundle creation callback")
+    logger.info(f"Chord callback task ID: {chord_result.id}")
+    
+    # Store task IDs for reference (extract from signatures)
+    for i, letter in enumerate(letter_groups):
+        tasks[letter] = f"chord-{i}"
     
     return {
         "status": "started",
-        "message": f"Launched {len(letter_groups)} packaging tasks + 1 database export task",
+        "message": f"Launched {len(letter_groups)} packaging tasks + 1 database export task + bundle creation",
         "start_time": start_time,
         "letter_groups": letter_groups,
         "tasks": tasks,
-        "export_task_id": export_task.id
+        "export_task_id": "chord-export",
+        "bundle_task_id": chord_result.id
     }
 
 
@@ -2047,6 +2061,138 @@ def rename_image_variant(self, asset_dir: str, uuid: str, def_id: int) -> Dict:
             "silent_failure": True,
             "uuid": uuid,
             "def_id": def_id
+        }
+
+
+@app.task(base=LoggingTask, bind=True)
+def create_bundle_task(self, chord_results, package_dir: str) -> Dict:
+    """
+    Create a timestamped zip bundle of all files in PACKAGE_DIR.
+    This runs as a background task to avoid blocking the Flask worker.
+    
+    Args:
+        chord_results: Results from the chord tasks (packaging tasks) - passed as list by Celery
+        package_dir: Path to the package directory to bundle
+        
+    Returns:
+        Dict with bundle creation results
+    """
+    import zipfile
+    import tempfile
+    import shutil
+    from datetime import datetime
+    
+    logger.info(f"Starting bundle creation for: {package_dir}")
+    
+    # Log summary of chord results
+    if chord_results and isinstance(chord_results, list):
+        logger.info(f"Received {len(chord_results)} results from chord tasks")
+        success_count = sum(1 for r in chord_results if isinstance(r, dict) and r.get('status') == 'success')
+        error_count = len(chord_results) - success_count
+        logger.info(f"Chord results: {success_count} successful, {error_count} failed")
+    else:
+        logger.info(f"No chord results or direct task call (type: {type(chord_results)})")
+    
+    try:
+        # Clean up any existing bundle files first
+        pkg_dir = Path(package_dir)
+        if pkg_dir.exists():
+            bundle_files_deleted = 0
+            for bundle_file in pkg_dir.glob("bundle_*.zip"):
+                try:
+                    bundle_file.unlink()
+                    bundle_files_deleted += 1
+                    logger.info(f"Removed existing bundle: {bundle_file.name}")
+                except Exception as e:
+                    logger.warning(f"Failed to remove existing bundle {bundle_file.name}: {e}")
+            
+            if bundle_files_deleted > 0:
+                logger.info(f"Cleaned up {bundle_files_deleted} existing bundle files")
+        
+        # Generate timestamped filename
+        now = datetime.now()
+        bundle_filename = f"bundle_{now.strftime('%Y%m%d_%H%M')}.zip"
+        
+        # Create temporary zip file
+        temp_dir = tempfile.mkdtemp()
+        temp_zip_path = os.path.join(temp_dir, bundle_filename)
+        
+        if not pkg_dir.exists():
+            logger.error(f"Package directory does not exist: {package_dir}")
+            return {
+                "status": "error",
+                "error": "Package directory does not exist"
+            }
+        
+        # Create zip file with all contents of PACKAGE_DIR
+        logger.info(f"Creating zip file: {temp_zip_path}")
+        with zipfile.ZipFile(temp_zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
+            file_count = 0
+            total_size = 0
+            for file_path in pkg_dir.rglob('*'):
+                if file_path.is_file():
+                    # Add file to zip with relative path
+                    arcname = file_path.relative_to(pkg_dir)
+                    file_size = file_path.stat().st_size
+                    zipf.write(file_path, arcname)
+                    file_count += 1
+                    total_size += file_size
+                    
+                    # Update progress every 10 files
+                    if file_count % 10 == 0:
+                        self.update_state(
+                            state='PROGRESS',
+                            meta={'current': file_count, 'total_bytes': total_size}
+                        )
+                        logger.info(f"Processed {file_count} files, {total_size:,} bytes")
+        
+        if file_count == 0:
+            logger.warning("No files found in package directory")
+            # Clean up temp files
+            try:
+                os.remove(temp_zip_path)
+                os.rmdir(temp_dir)
+            except:
+                pass
+            return {
+                "status": "error",
+                "error": "No files found in package directory"
+            }
+        
+        # Move temp zip to package directory
+        final_zip_path = pkg_dir / bundle_filename
+        # Note: We already cleaned up existing bundles above, so this shouldn't be needed
+        # but keeping it as a safety check
+        if final_zip_path.exists():
+            logger.info(f"Removing existing bundle: {final_zip_path}")
+            final_zip_path.unlink()
+        
+        logger.info(f"Moving bundle to: {final_zip_path}")
+        shutil.move(temp_zip_path, final_zip_path)
+        
+        # Clean up temp directory
+        try:
+            os.rmdir(temp_dir)
+        except:
+            pass
+        
+        bundle_size = final_zip_path.stat().st_size
+        logger.info(f"Bundle created successfully: {bundle_filename} ({file_count} files, {bundle_size:,} bytes)")
+        
+        return {
+            "status": "success",
+            "filename": bundle_filename,
+            "file_count": file_count,
+            "size": bundle_size
+        }
+        
+    except Exception as e:
+        logger.error(f"Error creating bundle: {e}", exc_info=True)
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
+        return {
+            "status": "error",
+            "error": str(e)
         }
 
 
