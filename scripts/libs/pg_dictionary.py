@@ -93,7 +93,7 @@ _schema_lock = threading.Lock()
 
 
 def _ensure_schema_once(connection_string: str, logger):
-    """Ensure schema exists once per process (thread-safe)."""
+    """Ensure schema exists once per database (process-safe using advisory locks)."""
     global _schema_initialized
     if _schema_initialized:
         return
@@ -103,112 +103,129 @@ def _ensure_schema_once(connection_string: str, logger):
             return
 
         logger.debug("[_ensure_schema_once] Initializing database schema...")
+
+        # Use PostgreSQL advisory lock to ensure only one process initializes schema
+        # across all pods/processes
         conn = psycopg2.connect(connection_string)
         try:
             with conn.cursor() as cursor:
-                for stmt in POSTGRES_SCHEMA:
-                    cursor.execute(stmt)
-                # Add new columns to existing tables if needed
-                cursor.execute(
-                    "ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS looks_like_aircraft_carrier BOOLEAN"
-                )
-                cursor.execute(
-                    "ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS looks_like_british_flag BOOLEAN"
-                )
+                # Acquire advisory lock (lock ID: 999999 for schema init)
+                cursor.execute("SELECT pg_advisory_lock(999999)")
 
-                # Handle image_score column - check if it exists and what type it is
-                cursor.execute(
-                    """
-                    SELECT column_name, data_type, is_generated, generation_expression 
-                    FROM information_schema.columns 
-                    WHERE table_name = 'moderation_results' AND column_name = 'image_score'
-                """
-                )
-                result = cursor.fetchone()
+                try:
+                    # Double-check initialization flag after acquiring lock
+                    if _schema_initialized:
+                        return
 
-                if result:
-                    column_name, data_type, is_generated, generation_expression = result
-                    if is_generated == "ALWAYS":
-                        logger.debug(
-                            "[_ensure_schema_once] image_score is already a generated column"
-                        )
-                    else:
-                        logger.info(
-                            "[_ensure_schema_once] Converting image_score to generated column"
-                        )
-                        try:
-                            cursor.execute(
-                                """
-                                ALTER TABLE moderation_results 
-                                ALTER COLUMN image_score SET GENERATED ALWAYS AS (
-                                    CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
-                                    CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
-                                    CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
-                                    CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
-                                    CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
-                                ) STORED
-                            """
-                            )
-                        except Exception as e:
-                            logger.warning(
-                                f"[_ensure_schema_once] Direct ALTER failed: {e}, recreating column"
-                            )
-                            conn.commit()
-
-                            temp_conn = psycopg2.connect(connection_string)
-                            try:
-                                with temp_conn.cursor() as temp_cursor:
-                                    temp_cursor.execute(
-                                        "ALTER TABLE moderation_results DROP COLUMN IF EXISTS image_score"
-                                    )
-                                    temp_cursor.execute(
-                                        """
-                                        ALTER TABLE moderation_results 
-                                        ADD COLUMN image_score INTEGER GENERATED ALWAYS AS (
-                                            CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
-                                            CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
-                                            CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
-                                            CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
-                                            CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
-                                        ) STORED
-                                    """
-                                    )
-                                    temp_conn.commit()
-                            except Exception as e2:
-                                logger.error(
-                                    f"[_ensure_schema_once] Failed to recreate image_score: {e2}"
-                                )
-                                temp_conn.rollback()
-                                with temp_conn.cursor() as temp_cursor:
-                                    temp_cursor.execute(
-                                        "ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS image_score INTEGER"
-                                    )
-                                    temp_conn.commit()
-                            finally:
-                                temp_conn.close()
-                else:
-                    logger.debug(
-                        "[_ensure_schema_once] Adding image_score as generated column"
+                    for stmt in POSTGRES_SCHEMA:
+                        cursor.execute(stmt)
+                    # Add new columns to existing tables if needed
+                    cursor.execute(
+                        "ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS looks_like_aircraft_carrier BOOLEAN"
                     )
                     cursor.execute(
-                        """
-                        ALTER TABLE moderation_results 
-                        ADD COLUMN image_score INTEGER GENERATED ALWAYS AS (
-                            CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
-                            CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
-                            CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
-                            CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
-                            CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
-                        ) STORED
-                    """
+                        "ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS looks_like_british_flag BOOLEAN"
                     )
 
-                conn.commit()
+                    # Handle image_score column - check if it exists and what type it is
+                    cursor.execute(
+                        """
+                        SELECT column_name, data_type, is_generated, generation_expression 
+                        FROM information_schema.columns 
+                        WHERE table_name = 'moderation_results' AND column_name = 'image_score'
+                    """
+                    )
+                    result = cursor.fetchone()
+
+                    if result:
+                        column_name, data_type, is_generated, generation_expression = (
+                            result
+                        )
+                        if is_generated == "ALWAYS":
+                            logger.debug(
+                                "[_ensure_schema_once] image_score is already a generated column"
+                            )
+                        else:
+                            logger.info(
+                                "[_ensure_schema_once] Converting image_score to generated column"
+                            )
+                            try:
+                                cursor.execute(
+                                    """
+                                    ALTER TABLE moderation_results 
+                                    ALTER COLUMN image_score SET GENERATED ALWAYS AS (
+                                        CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
+                                        CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
+                                        CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
+                                        CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
+                                        CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
+                                    ) STORED
+                                """
+                                )
+                            except Exception as e:
+                                logger.warning(
+                                    f"[_ensure_schema_once] Direct ALTER failed: {e}, recreating column"
+                                )
+                                conn.commit()
+
+                                temp_conn = psycopg2.connect(connection_string)
+                                try:
+                                    with temp_conn.cursor() as temp_cursor:
+                                        temp_cursor.execute(
+                                            "ALTER TABLE moderation_results DROP COLUMN IF EXISTS image_score"
+                                        )
+                                        temp_cursor.execute(
+                                            """
+                                            ALTER TABLE moderation_results 
+                                            ADD COLUMN image_score INTEGER GENERATED ALWAYS AS (
+                                                CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
+                                                CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
+                                                CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
+                                                CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
+                                                CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
+                                            ) STORED
+                                        """
+                                        )
+                                        temp_conn.commit()
+                                except Exception as e2:
+                                    logger.error(
+                                        f"[_ensure_schema_once] Failed to recreate image_score: {e2}"
+                                    )
+                                    temp_conn.rollback()
+                                    with temp_conn.cursor() as temp_cursor:
+                                        temp_cursor.execute(
+                                            "ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS image_score INTEGER"
+                                        )
+                                        temp_conn.commit()
+                                finally:
+                                    temp_conn.close()
+                    else:
+                        logger.debug(
+                            "[_ensure_schema_once] Adding image_score as generated column"
+                        )
+                        cursor.execute(
+                            """
+                            ALTER TABLE moderation_results 
+                            ADD COLUMN image_score INTEGER GENERATED ALWAYS AS (
+                                CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
+                                CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
+                                CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
+                                CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
+                                CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
+                            ) STORED
+                        """
+                        )
+
+                    conn.commit()
+                    _schema_initialized = True
+                    logger.debug("[_ensure_schema_once] Schema initialization complete")
+
+                finally:
+                    # Always release the advisory lock
+                    cursor.execute("SELECT pg_advisory_unlock(999999)")
+
         finally:
             conn.close()
-
-        _schema_initialized = True
-        logger.debug("[_ensure_schema_once] Schema initialization complete")
 
 
 class PostgresDictionary:
