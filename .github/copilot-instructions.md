@@ -157,3 +157,7 @@ See `DEPRECATED_SCRIPTS.md` for detailed migration guide.
 - Web pages should return status inline rather than with flash messages for better UX.
 - Web pages should never have pop-up dialogs.
 - Web pages should not use modal dialogs except for image previews.
+- scan_asset_directory_to_redis takes 34 seconds to run. Run async.
+- Do not scan the asset directory on every request. Cache results in Redis.
+- When adding new environment variables, update both `helm/values.yaml` and the Dockerfile as needed.
+- image_score is 0 for a perfect image. Higher is worse.
