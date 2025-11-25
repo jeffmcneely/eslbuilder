@@ -106,6 +106,7 @@ def poll_comfyui_history(prompt_id, base_url=None) -> dict:
 def generate_image_via_comfy(
     text: str,
     output_path: str,
+    word: str = None,
     cfg_filename: str = "image-sdxl_turbo.json",
     timeout: int = 60,
 ) -> Dict[str, Optional[str]]:
@@ -168,7 +169,6 @@ def generate_image_via_comfy(
         with open(cfg_path, "r") as fh:
             payload = json.load(fh)
         safe_text = text.replace('"', '\\"').replace("\n", " ").replace("'", "\\'")
-        safe_word = word.replace('"', '\\"').replace("\n", " ").replace("'", "\\'")
         try:
             if cfg_filename == "image-sdxl_turbo.json":
                 node6 = payload.get("6") if isinstance(payload, dict) else None
