@@ -31,4 +31,5 @@ EXPOSE 5002
 
 # Entrypoint
 #CMD ["python", "scripts/app.py"]
-CMD ["sh", "-c", "gunicorn -k geventwebsocket.gunicorn.workers.GeventWebSocketWorker -w 4 -b 0.0.0.0:5002 --access-logfile ${STORAGE_DIRECTORY}/logs/gunicorn_access.log --error-logfile ${STORAGE_DIRECTORY}/logs/gunicorn_error.log --log-level info scripts.app:app"]
+# Use eventlet worker for better Socket.IO compatibility
+CMD ["sh", "-c", "gunicorn -k eventlet -w 1 -b 0.0.0.0:5002 --access-logfile ${STORAGE_DIRECTORY}/logs/gunicorn_access.log --error-logfile ${STORAGE_DIRECTORY}/logs/gunicorn_error.log --log-level info scripts.app:app"]

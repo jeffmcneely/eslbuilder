@@ -102,7 +102,16 @@ except Exception as e:
 try:
     from automod import automod_bp, socketio, start_redis_listener  # type: ignore
 
-    socketio.init_app(app, cors_allowed_origins="*", async_mode="gevent")
+    # Initialize Socket.IO with proper configuration for Gunicorn + eventlet
+    socketio.init_app(
+        app,
+        cors_allowed_origins="*",
+        async_mode="eventlet",  # Use eventlet for better compatibility
+        logger=False,  # Disable verbose logging
+        engineio_logger=False,  # Disable engine.io logging
+        ping_timeout=60,
+        ping_interval=25,
+    )
     app.register_blueprint(automod_bp, url_prefix="/automod")
     print("[APP DEBUG] Automod blueprint registered at /automod with SocketIO")
 
@@ -1012,14 +1021,19 @@ def build_package_db_only():
         # It writes to STORAGE_DIRECTORY/assets/db.sqlite
         output_dir = ASSET_DIR
 
-        # Import task functions for chaining
-        from celery_tasks import export_database_tables, create_bundle_task
+        # Chain the tasks: export first, then create bundle after completion
         from celery import chain
 
-        # Chain the tasks: export first, then create bundle after completion
         chain_result = chain(
-            export_database_tables.s(db_path, output_dir),
-            create_bundle_task.s(package_dir).set(priority=5),
+            celery.signature(
+                "scripts.celery_tasks.export_database_tables",
+                args=[db_path, output_dir],
+            ),
+            celery.signature(
+                "scripts.celery_tasks.create_bundle_task",
+                kwargs={"package_dir": package_dir},
+                options={"priority": 5},
+            ),
         ).apply_async()
 
         return jsonify(
@@ -2623,3 +2637,12 @@ def migration_update_levels():
 
 # For Celery CLI discovery
 celery_app = celery
+
+# Run with Socket.IO support when executed directly
+if __name__ == "__main__":
+    if socketio:
+        print("[APP DEBUG] Starting Flask app with Socket.IO support...")
+        socketio.run(app, host="0.0.0.0", port=5002, debug=True, use_reloader=False)
+    else:
+        print("[APP DEBUG] Starting Flask app without Socket.IO...")
+        app.run(host="0.0.0.0", port=5002, debug=True)
