@@ -26,8 +26,7 @@ import datetime
 storage_dir = os.getenv("STORAGE_DIRECTORY", "asset_library")
 log_dir = os.path.join(storage_dir, "logs")
 os.makedirs(log_dir, exist_ok=True)
-date_str = datetime.date.today().strftime("%Y%m%d")
-log_file = os.path.join(log_dir, f"{date_str}.log")
+log_file = os.path.join(log_dir, "moderator.log")
 logger = logging.getLogger(__name__)
 handler = logging.FileHandler(log_file)
 formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -57,42 +56,52 @@ def get_redis_client():
         try:
             import redis as redis_module
 
-            # Try to use CELERY_BROKER_URL if available (from Kubernetes/Docker env)
-            broker_url = os.getenv("CELERY_BROKER_URL")
-            if broker_url and broker_url.startswith("redis://"):
+            # Try to use CELERY_RESULT_BACKEND if available (preferred for Redis)
+            result_backend = os.getenv("CELERY_RESULT_BACKEND")
+            if result_backend and result_backend.startswith("redis://"):
                 # Parse redis://host:port/db format
-                redis_client = redis_module.from_url(broker_url, decode_responses=True)
-            else:
-                # Fall back to individual env vars with robust parsing
-                redis_host = os.getenv("REDIS_HOST", "redis")
-                redis_port = os.getenv("REDIS_PORT", "6379")
-                redis_db = os.getenv("REDIS_DB", "0")
-
-                # Handle cases where port/db might be URLs or invalid values
-                try:
-                    # Extract port number if it's a URL (e.g., tcp://host:port)
-                    if "://" in redis_port:
-                        # Extract port from URL format
-                        import re
-
-                        port_match = re.search(r":(\d+)$", redis_port)
-                        if port_match:
-                            redis_port = port_match.group(1)
-                        else:
-                            redis_port = "6379"  # Default fallback
-
-                    port_int = int(redis_port)
-                    db_int = int(redis_db)
-                except (ValueError, TypeError):
-                    logger.info(
-                        f"[MODERATOR] Invalid Redis port/db values: port={redis_port}, db={redis_db}, using defaults"
-                    )
-                    port_int = 6379
-                    db_int = 0
-
-                redis_client = redis_module.Redis(
-                    host=redis_host, port=port_int, db=db_int, decode_responses=True
+                redis_client = redis_module.from_url(
+                    result_backend, decode_responses=True
                 )
+            else:
+                # Try to use CELERY_BROKER_URL if available (from Kubernetes/Docker env)
+                broker_url = os.getenv("CELERY_BROKER_URL")
+                if broker_url and broker_url.startswith("redis://"):
+                    # Parse redis://host:port/db format
+                    redis_client = redis_module.from_url(
+                        broker_url, decode_responses=True
+                    )
+                else:
+                    # Fall back to individual env vars with robust parsing
+                    redis_host = os.getenv("REDIS_HOST", "redis")
+                    redis_port = os.getenv("REDIS_PORT", "6379")
+                    redis_db = os.getenv("REDIS_DB", "0")
+
+                    # Handle cases where port/db might be URLs or invalid values
+                    try:
+                        # Extract port number if it's a URL (e.g., tcp://host:port)
+                        if "://" in redis_port:
+                            # Extract port from URL format
+                            import re
+
+                            port_match = re.search(r":(\d+)$", redis_port)
+                            if port_match:
+                                redis_port = port_match.group(1)
+                            else:
+                                redis_port = "6379"  # Default fallback
+
+                        port_int = int(redis_port)
+                        db_int = int(redis_db)
+                    except (ValueError, TypeError):
+                        logger.info(
+                            f"[MODERATOR] Invalid Redis port/db values: port={redis_port}, db={redis_db}, using defaults"
+                        )
+                        port_int = 6379
+                        db_int = 0
+
+                    redis_client = redis_module.Redis(
+                        host=redis_host, port=port_int, db=db_int, decode_responses=True
+                    )
 
             # Test connection
             redis_client.ping()
@@ -126,6 +135,78 @@ SAFE_STORY_AUDIO_RE = re.compile(r"^story_[0-9a-fA-F\-]+_\d+\.(?:mp3|wav|m4a|ogg
 
 # Blueprint used by the main Flask app
 moderator_bp = Blueprint("moderator", __name__, template_folder="templates")
+
+
+def discover_asset_path(filename: str, asset_dir: str) -> Path:
+    """Discover the actual filesystem path for an asset file.
+
+    Tries multiple locations in order:
+    1. image/ subdirectory (for image_* files)
+    2. Root of asset_dir (legacy structure)
+    3. As-is if filename contains subdirectory path
+
+    Args:
+        filename: Filename or relative path to find
+        asset_dir: Base asset directory
+
+    Returns:
+        Resolved Path object if file exists
+
+    Raises:
+        FileNotFoundError: If file not found in any location (includes attempted paths in message)
+        ValueError: If path is outside asset_dir (path traversal attempt)
+    """
+    attempted_paths = []
+    assets_root = Path(asset_dir).resolve()
+
+    # Path 1: Check if file is in image/ subdirectory (new structure)
+    if filename.startswith("image_"):
+        image_subdir_path = Path(asset_dir) / "image" / filename
+        attempted_paths.append(str(image_subdir_path))
+        if image_subdir_path.exists():
+            # Verify path is within asset_dir
+            try:
+                image_subdir_path.resolve().relative_to(assets_root)
+                logger.debug(
+                    f"[DISCOVER_ASSET] Found in image/ subdirectory: {filename}"
+                )
+                return image_subdir_path
+            except ValueError:
+                logger.warning(f"[DISCOVER_ASSET] Path traversal attempt: {filename}")
+                raise ValueError(f"Path outside asset directory: {filename}")
+
+    # Path 2: Check root of asset_dir (legacy structure)
+    root_path = Path(asset_dir) / filename
+    attempted_paths.append(str(root_path))
+    if root_path.exists():
+        # Verify path is within asset_dir
+        try:
+            root_path.resolve().relative_to(assets_root)
+            logger.debug(f"[DISCOVER_ASSET] Found in root: {filename}")
+            return root_path
+        except ValueError:
+            logger.warning(f"[DISCOVER_ASSET] Path traversal attempt: {filename}")
+            raise ValueError(f"Path outside asset directory: {filename}")
+
+    # Path 3: If filename contains subdirectory (e.g., "image/filename.png"), try as-is
+    if "/" in filename:
+        subdir_path = Path(asset_dir) / filename
+        attempted_paths.append(str(subdir_path))
+        if subdir_path.exists():
+            try:
+                subdir_path.resolve().relative_to(assets_root)
+                logger.debug(f"[DISCOVER_ASSET] Found at subdirectory path: {filename}")
+                return subdir_path
+            except ValueError:
+                logger.warning(f"[DISCOVER_ASSET] Path traversal attempt: {filename}")
+                raise ValueError(f"Path outside asset directory: {filename}")
+
+    # File not found - raise with attempted paths
+    logger.warning(f"[DISCOVER_ASSET] File not found: {filename}")
+    logger.warning(f"[DISCOVER_ASSET] Attempted paths: {', '.join(attempted_paths)}")
+    raise FileNotFoundError(
+        f"Asset not found: {filename}. Tried: {', '.join(attempted_paths)}"
+    )
 
 
 def scan_asset_directory_to_redis(asset_dir: str, save_subdirectories: bool) -> int:
@@ -408,7 +489,7 @@ def collect_rows_with_images(
     starting_letter: str = None,
     level: str = None,
     function_label: str = None,
-    min_score: int = 5,
+    min_score: int = 0,
     page: int = 1,
     limit: int = 500,
 ) -> Dict[str, Any]:
@@ -419,7 +500,7 @@ def collect_rows_with_images(
         starting_letter: Filter words by starting letter (case-insensitive). Use '-' for non-alphabetic.
         level: Filter by CEFR level (e.g., 'a1', 'a2', 'b1', 'b2', 'c1', 'c2')
         function_label: Filter by function label (e.g., noun, verb, adjective, adverb)
-        min_score: Minimum image score to include (default: 5)
+        min_score: Minimum image score to include (default: 0)
         page: Page number for pagination (1-based)
         limit: Number of items per page
 
@@ -432,38 +513,51 @@ def collect_rows_with_images(
         f"[MODERATOR DEBUG] collect_rows_with_images: asset_dir={asset_dir}, starting_letter={starting_letter}, level={level}, function_label={function_label}, min_score={min_score}"
     )
 
-    # Try to ensure Redis cache is populated (if Redis is available)
-    redis = get_redis_client()
-    cache_size = 0
-    using_redis = False
+    # OPTIMIZATION: When min_score > 0, we're filtering by moderation_results.image_score
+    # so we know images exist in the database. Skip Redis cache and filesystem scans.
+    # The client will attempt to fetch images directly via /asset/ endpoint.
+    skip_image_lookup = min_score > 0
 
-    if redis:
-        try:
-            cache_size = redis.scard(REDIS_ASSETS_KEY)
-        except Exception:
-            cache_size = 0
+    if skip_image_lookup:
+        logger.info(
+            f"[MODERATOR] min_score={min_score} > 0, skipping Redis cache and filesystem scans"
+        )
+        using_redis = False
+    else:
+        # Try to ensure Redis cache is populated (if Redis is available)
+        redis = get_redis_client()
+        cache_size = 0
+        using_redis = False
 
-        if cache_size == 0:
-            if DEBUG_TIMING:
-                logger.info(f"[TIMING] Redis cache empty, scanning asset directory...")
-            scan_asset_directory_to_redis(asset_dir, True)
+        if redis:
             try:
                 cache_size = redis.scard(REDIS_ASSETS_KEY)
-                using_redis = cache_size > 0
             except Exception:
                 cache_size = 0
-            if DEBUG_TIMING:
-                logger.info(f"[TIMING] Cache populated with {cache_size} assets")
+
+            if cache_size == 0:
+                if DEBUG_TIMING:
+                    logger.info(
+                        f"[TIMING] Redis cache empty, scanning asset directory..."
+                    )
+                scan_asset_directory_to_redis(asset_dir, True)
+                try:
+                    cache_size = redis.scard(REDIS_ASSETS_KEY)
+                    using_redis = cache_size > 0
+                except Exception:
+                    cache_size = 0
+                if DEBUG_TIMING:
+                    logger.info(f"[TIMING] Cache populated with {cache_size} assets")
+            else:
+                using_redis = True
+                if DEBUG_TIMING:
+                    logger.info(f"[TIMING] Using Redis cache ({cache_size} files)")
         else:
-            using_redis = True
             if DEBUG_TIMING:
-                logger.info(f"[TIMING] Using Redis cache ({cache_size} files)")
-    else:
-        if DEBUG_TIMING:
-            logger.info(
-                f"[TIMING] Redis not available, will use filesystem fallback for each definition"
-            )
-        using_redis = False
+                logger.info(
+                    f"[TIMING] Redis not available, will use filesystem fallback for each definition"
+                )
+            using_redis = False
 
     # Import the unified Dictionary factory at runtime to avoid import-time side-effects
     from libs.dictionary import Dictionary
@@ -522,10 +616,20 @@ def collect_rows_with_images(
 
         for r in results:
             lookup_count += 1
-            # Pass asset_dir for filesystem fallback
-            images = list_images_for(r["uuid"], r["def_id"], asset_dir)
-            if images:
-                image_found_count += 1
+
+            # Skip image lookup when min_score > 0 (client will fetch)
+            if skip_image_lookup:
+                # Return empty images list - client will attempt to fetch
+                # based on UUID/def_id naming convention
+                images = []
+                image_found_count += 1  # Count as found since DB guarantees existence
+            else:
+                # Pass asset_dir for filesystem fallback
+                images = list_images_for(r["uuid"], r["def_id"], asset_dir)
+                if images:
+                    image_found_count += 1
+
+            if images or skip_image_lookup:
                 flags = Flags.from_int(r["flags"])
 
                 # Parse images to collect moderation query params
@@ -561,7 +665,15 @@ def collect_rows_with_images(
                     }
                 )
 
-        # Batch fetch moderation results
+        # Batch fetch moderation results (when min_score > 0, we need to fetch all variants)
+        if skip_image_lookup:
+            # When skipping image lookup, query moderation_results for all variants of each definition
+            moderation_queries = []
+            for row in rows:
+                # Query for both variant 0 and 1 for each definition
+                for variant in [0, 1]:
+                    moderation_queries.append((row["uuid"], row["id"], variant))
+
         if moderation_queries:
             moderation_results = {}
             try:
@@ -606,16 +718,30 @@ def collect_rows_with_images(
             # Assign moderation results to each row's images
             for row in rows:
                 row_moderation = {}
-                for img_filename in row["images"]:
-                    base_name = Path(img_filename).name
-                    match = re.match(
-                        r"^image_([0-9a-fA-F\-]+)_(\d+)_(\d+)\.(?:png|jpg|heic)$",
-                        base_name,
-                    )
-                    if match:
-                        img_uuid, img_sid, img_variant = match.groups()
-                        key = (img_uuid, int(img_sid), int(img_variant))
-                        row_moderation[img_filename] = moderation_results.get(key, {})
+                if skip_image_lookup:
+                    # When skipping image lookup, populate moderation results by variant
+                    # Client will construct filenames as: image_{uuid}_{def_id}_{variant}.{ext}
+                    for variant in [0, 1]:
+                        key = (row["uuid"], row["id"], variant)
+                        if key in moderation_results:
+                            # Store with predictable filename pattern for client
+                            img_filename = (
+                                f"image_{row['uuid']}_{row['id']}_{variant}.png"
+                            )
+                            row_moderation[img_filename] = moderation_results[key]
+                else:
+                    for img_filename in row["images"]:
+                        base_name = Path(img_filename).name
+                        match = re.match(
+                            r"^image_([0-9a-fA-F\-]+)_(\d+)_(\d+)\.(?:png|jpg|heic)$",
+                            base_name,
+                        )
+                        if match:
+                            img_uuid, img_sid, img_variant = match.groups()
+                            key = (img_uuid, int(img_sid), int(img_variant))
+                            row_moderation[img_filename] = moderation_results.get(
+                                key, {}
+                            )
                 row["moderation_results"] = row_moderation
 
         if DEBUG_TIMING:
@@ -659,6 +785,27 @@ def migration():
     return render_template("migration.html")
 
 
+@moderator_bp.route("/api/task_result/<task_id>")
+def get_task_result(task_id):
+    """Get the result of an async task."""
+    try:
+        from scripts.celery_tasks import app as celery_app
+
+        result = celery_app.AsyncResult(task_id)
+        logger.info(f"[MODERATOR] Task {task_id} state: {result.state}")
+        if result.state == "PENDING":
+            return jsonify({"status": "pending"})
+        elif result.state in ["PROGRESS", "STARTED"]:
+            return jsonify({"status": "progress", "info": result.info})
+        elif result.state == "SUCCESS":
+            return jsonify({"status": "success", "result": result.result})
+        else:
+            return jsonify({"status": "error", "error": str(result.info)}), 500
+    except Exception as e:
+        logger.error(f"[MODERATOR ERROR] Exception in get_task_result: {e}")
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
 @moderator_bp.route("/api/definitions")
 def get_definitions():
     """API endpoint to get definitions with images via AJAX.
@@ -666,10 +813,11 @@ def get_definitions():
         letter: Filter by starting letter (a-z or '-' for non-alphabetic)
         level: Filter by CEFR level (a1, a2, b1, b2, c1, c2)
         function_label: Filter by function label (e.g., noun, verb, adverb, adjective)
-        min_score: Minimum image score to include (default: 5)
+        min_score: Minimum image score to include (default: 0)
         page: Page number for pagination (default: 1)
     """
     from flask import request
+    from scripts.celery_tasks import collect_definitions_with_images_task
 
     request_start = time.time() if DEBUG_TIMING else None
     asset_dir = current_app.config.get("ASSET_DIRECTORY") or os.getenv(
@@ -678,7 +826,7 @@ def get_definitions():
     starting_letter = request.args.get("letter", None)
     level = request.args.get("level", None)
     function_label = request.args.get("function_label", None)
-    min_score_str = request.args.get("min_score", "5")
+    min_score_str = request.args.get("min_score", "0")
     page_str = request.args.get("page", "1")
     try:
         min_score = int(min_score_str)
@@ -686,30 +834,45 @@ def get_definitions():
         if page < 1:
             page = 1
     except ValueError:
-        min_score = 5
+        min_score = 0
         page = 1
+
+    logger.info(
+        f"[MODERATOR] API request: letter={starting_letter}, level={level}, function_label={function_label}, min_score={min_score}, page={page}"
+    )
+
     if DEBUG_TIMING:
         logger.info(
             f"\n[TIMING] ========== API REQUEST: /api/definitions?letter={starting_letter}&level={level}&function_label={function_label}&min_score={min_score}&page={page} =========="
         )
+
     try:
-        result = collect_rows_with_images(
+        # OPTIMIZATION: When min_score > 0, skip Celery task and call directly
+        # This is fast because we're querying PostgreSQL with indexed image_score
+        # and skipping Redis/filesystem scans
+        if min_score > 0:
+            logger.info(
+                f"[MODERATOR] min_score={min_score} > 0, calling collect_rows_with_images directly (no Celery task)"
+            )
+            result = collect_rows_with_images(
+                asset_dir, starting_letter, level, function_label, min_score, page, 500
+            )
+            if DEBUG_TIMING:
+                total_time = time.time() - request_start
+                logger.info(f"[TIMING] Direct call completed in {total_time:.4f}s")
+                logger.info(f"[TIMING] ========== END REQUEST ==========\n")
+            # Return result directly wrapped in success response
+            return jsonify({"status": "success", "result": result})
+
+        # Normal path: queue the collection task asynchronously for min_score == 0
+        task = collect_definitions_with_images_task.delay(
             asset_dir, starting_letter, level, function_label, min_score, page, 500
         )
         if DEBUG_TIMING:
             total_time = time.time() - request_start
-            logger.info(
-                f"[TIMING] Total API response time: {total_time:.4f}s for {len(result['rows'])} definitions"
-            )
+            logger.info(f"[TIMING] Task queued in {total_time:.4f}s, task_id={task.id}")
             logger.info(f"[TIMING] ========== END REQUEST ==========\n")
-        return jsonify(
-            {
-                "definitions": result["rows"],
-                "total_count": result["total_count"],
-                "total_pages": result["total_pages"],
-                "current_page": result["current_page"],
-            }
-        )
+        return jsonify({"task_id": task.id})
     except Exception as e:
         logger.error(f"[MODERATOR ERROR] Exception in get_definitions: {e}")
         import traceback
@@ -864,19 +1027,15 @@ def serve_asset(filename: str):
     asset_dir = current_app.config.get("ASSET_DIRECTORY") or os.getenv(
         "ASSET_DIRECTORY", "assets_hires"
     )
-    full = Path(asset_dir) / filename
 
-    # Ensure the resolved path is within asset_dir (prevent directory traversal)
     try:
-        full.resolve().relative_to(Path(asset_dir).resolve())
-    except ValueError:
-        abort(400, description="Invalid path")
-
-    if not full.exists():
-        abort(404)
-
-    # Serve from the parent directory, with the relative path
-    return send_from_directory(asset_dir, filename)
+        asset_path = discover_asset_path(filename, asset_dir)
+        # Serve the file from its parent directory
+        return send_from_directory(asset_path.parent, asset_path.name)
+    except FileNotFoundError as e:
+        abort(404, description=str(e))
+    except ValueError as e:
+        abort(400, description=str(e))
 
 
 @moderator_bp.route("/asset/<path:filename>", methods=["DELETE"])  # delete an image
@@ -898,22 +1057,16 @@ def delete_asset(filename: str):
     )
     logger.debug(f"[DELETE_ASSET] Asset directory: {asset_dir}")
 
-    target = (Path(asset_dir) / filename).resolve()
-    assets_root = Path(asset_dir).resolve()
-    logger.debug(f"[DELETE_ASSET] Target path: {target}")
-    logger.debug(f"[DELETE_ASSET] Assets root: {assets_root}")
-
+    # Use discover_asset_path to find the file
     try:
-        # Ensure target is within assets_root
-        target.relative_to(assets_root)
-        logger.debug(f"[DELETE_ASSET] Path validation passed")
-    except Exception as e:
+        target = discover_asset_path(filename, asset_dir)
+        logger.debug(f"[DELETE_ASSET] Target path: {target}")
+    except FileNotFoundError as e:
+        logger.debug(f"[DELETE_ASSET] File not found: {e}")
+        return jsonify({"ok": False, "missing": True}), 404
+    except ValueError as e:
         logger.debug(f"[DELETE_ASSET] Path validation failed: {e}")
         return jsonify({"ok": False, "error": "unsafe path"}), 400
-
-    if not target.exists():
-        logger.debug(f"[DELETE_ASSET] File does not exist: {target}")
-        return jsonify({"ok": False, "missing": True}), 404
 
     try:
         # Parse filename to extract moderation_results info

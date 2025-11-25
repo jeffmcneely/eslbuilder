@@ -234,7 +234,7 @@
           <button class="btn btn-sm btn-outline-success" onclick="filterByFunctionLabel('adverb', event)">Adverb</button>
         </div>
         <span class="ms-4"><strong>Min Score:</strong></span>
-        <input type="number" id="min-score-input" value="5" min="0" max="10" step="1" class="form-control d-inline-block ms-2" style="width: 80px;">
+        <input type="number" id="min-score-input" value="0" min="0" max="10" step="1" class="form-control d-inline-block ms-2" style="width: 80px;">
         <div id="level-buttons" class="ms-2 btn-group" role="group">
           <button class="btn btn-sm btn-outline-warning" onclick="filterByLevel('a1', event)">A1</button>
           <button class="btn btn-sm btn-outline-warning" onclick="filterByLevel('a2', event)">A2</button>
@@ -339,7 +339,7 @@
   let currentLetter = null;
   let currentFunctionLabel = null;
   let currentLevel = null;
-  let currentMinScore = 5;
+  let currentMinScore = 0;
   let currentPage = 1;
   let totalPages = 1;
       
@@ -351,7 +351,7 @@
       }
       
       // Fetch and display definitions via AJAX
-      async function loadDefinitions(letter = null, level = null, functionLabel = null, minScore = 5, page = 1) {
+      async function loadDefinitions(letter = null, level = null, functionLabel = null, minScore = 0, page = 1) {
         try {
           document.getElementById('loading').style.display = 'block';
           document.getElementById('no-filter-message').style.display = 'none';
@@ -361,37 +361,121 @@
           if (letter) params.push(`letter=${encodeURIComponent(letter)}`);
           if (level) params.push(`level=${encodeURIComponent(level)}`);
           if (functionLabel) params.push(`function_label=${encodeURIComponent(functionLabel)}`);
-          if (minScore !== 5) params.push(`min_score=${encodeURIComponent(minScore)}`);
+          if (minScore !== 0) params.push(`min_score=${encodeURIComponent(minScore)}`);
           if (page !== 1) params.push(`page=${encodeURIComponent(page)}`);
           if (params.length > 0) url += '?' + params.join('&');
           const response = await fetch(url);
           const data = await response.json();
-          document.getElementById('loading').style.display = 'none';
-          const listContainer = document.getElementById('definitions-list');
-          listContainer.style.display = 'block';
-          listContainer.innerHTML = '';
           
-          // Update pagination state
-          currentPage = data.current_page || 1;
-          totalPages = data.total_pages || 1;
+          if (data.error) {
+            throw new Error(data.error);
+          }
           
-          if (!data.definitions || data.definitions.length === 0) {
-            listContainer.innerHTML = '<div class="alert alert-info">No definitions with images found for this filter.</div>';
-            updatePaginationControls();
+          // Handle direct response (when min_score > 0)
+          if (data.status === 'success' && data.result) {
+            processDefinitionsData(data.result);
             return;
           }
           
-          data.definitions.forEach(def => {
-            const item = createDefinitionItem(def);
-            listContainer.appendChild(item);
-          });
+          // Handle task-based response (when min_score == 0)
+          if (data.task_id) {
+            // Poll for task result
+            await pollTaskResult(data.task_id);
+            return;
+          }
           
-          updatePaginationControls();
+          // Fallback: if direct result without status wrapper (shouldn't happen)
+          if (data.rows) {
+            processDefinitionsData(data);
+            return;
+          }
+          
+          throw new Error('Unexpected response format');
         } catch (error) {
           console.error('Error loading definitions:', error);
           document.getElementById('loading').innerHTML = 
             '<div class="alert alert-danger">Error loading definitions. Please refresh the page.</div>';
         }
+      }
+      
+      async function pollTaskResult(taskId) {
+        const maxPolls = 60; // 60 seconds max
+        let polls = 0;
+        
+        while (polls < maxPolls) {
+          polls++;
+          
+          try {
+            const response = await fetch(`/moderator/api/task_result/${taskId}`);
+            
+            if (!response.ok) {
+              console.error(`HTTP error ${response.status} polling task ${taskId}`);
+              // Wait and retry for server errors
+              await new Promise(resolve => setTimeout(resolve, 1000));
+              continue;
+            }
+            
+            const data = await response.json();
+            
+            if (data.status === 'success') {
+              processDefinitionsData(data.result);
+              return;
+            } else if (data.status === 'error') {
+              console.error('Task failed:', data.error);
+              document.getElementById('loading').innerHTML = 
+                `<div class="alert alert-danger">Task failed: ${escapeHtml(data.error || 'Unknown error')}</div>`;
+              return;
+            } else if (data.status === 'pending' || data.status === 'progress') {
+              // Wait and try again
+              await new Promise(resolve => setTimeout(resolve, 1000));
+              continue;
+            } else {
+              console.error('Unknown task status:', data.status);
+              // Unknown status - wait and retry
+              await new Promise(resolve => setTimeout(resolve, 1000));
+              continue;
+            }
+          } catch (error) {
+            console.error('Error polling task result (attempt ' + polls + '):', error);
+            // On network error, wait and retry unless we've exceeded max polls
+            if (polls >= maxPolls) {
+              document.getElementById('loading').innerHTML = 
+                '<div class="alert alert-danger">Error loading definitions after multiple retries. Please check your connection and try again.</div>';
+              return;
+            }
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            continue;
+          }
+        }
+        
+        // Timeout - exceeded max polls
+        console.error('Task polling timed out after ' + maxPolls + ' attempts');
+        document.getElementById('loading').innerHTML = 
+          '<div class="alert alert-danger">Loading definitions timed out after ' + maxPolls + ' seconds. The task may still be running. Please try again later.</div>';
+      }
+      
+      function processDefinitionsData(data) {
+        document.getElementById('loading').style.display = 'none';
+        const listContainer = document.getElementById('definitions-list');
+        listContainer.style.display = 'block';
+        listContainer.innerHTML = '';
+        
+        // Update pagination state
+        currentPage = data.current_page || 1;
+        totalPages = data.total_pages || 1;
+        
+        if (!data.rows || data.rows.length === 0) {
+          listContainer.innerHTML = '<div class="alert alert-info">No definitions with images found for this filter.</div>';
+          updatePaginationControls();
+          return;
+        }
+        
+        data.rows.forEach(def => {
+          const item = createDefinitionItem(def);
+          listContainer.appendChild(item);
+        });
+        
+        updatePaginationControls();
       }
       
       function filterByLetter(letter) {
@@ -441,7 +525,7 @@
         currentLetter = null;
         currentFunctionLabel = null;
         currentLevel = null;
-        currentMinScore = 5;
+        currentMinScore = 0;
         currentPage = 1;
         // Update button states
         document.querySelectorAll('#letter-buttons .btn').forEach(btn => {
@@ -456,7 +540,7 @@
           btn.classList.remove('active', 'btn-warning');
           btn.classList.add('btn-outline-warning');
         });
-        document.getElementById('min-score-input').value = '5';
+        document.getElementById('min-score-input').value = '0';
         // Show no filter message
         document.getElementById('loading').style.display = 'none';
         document.getElementById('definitions-list').style.display = 'none';
@@ -531,9 +615,19 @@
         if (def.flags.old_fashioned) flagsHtml += '<span class="flag-icon flag-old" title="Old Fashioned">📜 Old</span>';
         if (def.flags.informal) flagsHtml += '<span class="flag-icon flag-informal" title="Informal">💬 Informal</span>';
         
-        // Determine left (_0) and right (_1) images
-        const leftImg = (def.images || []).find(fn => /_0\.(png|jpg|heic)$/i.test(fn));
-        const rightImg = (def.images || []).find(fn => /_1\.(png|jpg|heic)$/i.test(fn));
+        // When min_score > 0, images array is empty but moderation_results has predictable filenames
+        // Format: image_{uuid}_{def_id}_{variant}.png
+        let leftImg, rightImg;
+        if (def.images && def.images.length > 0) {
+          // Normal case: images array populated (min_score == 0)
+          leftImg = def.images.find(fn => /_0\.(png|jpg|heic)$/i.test(fn));
+          rightImg = def.images.find(fn => /_1\.(png|jpg|heic)$/i.test(fn));
+        } else {
+          // Optimized case: construct from moderation_results keys (min_score > 0)
+          const moderationKeys = Object.keys(def.moderation_results || {});
+          leftImg = moderationKeys.find(fn => /_0\.(png|jpg|heic)$/i.test(fn));
+          rightImg = moderationKeys.find(fn => /_1\.(png|jpg|heic)$/i.test(fn));
+        }
 
         const leftModeration = leftImg && def.moderation_results[leftImg] ? def.moderation_results[leftImg] : {};
         const rightModeration = rightImg && def.moderation_results[rightImg] ? def.moderation_results[rightImg] : {};
