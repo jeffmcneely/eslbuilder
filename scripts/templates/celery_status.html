@@ -344,18 +344,12 @@
             
             // Update priority breakdown
             if (data.pending_by_priority) {
-                const breakdownHtml = Object.entries(data.pending_by_priority)
-                    .sort((a, b) => parseInt(b[0]) - parseInt(a[0])) // Sort by priority desc (5 to 0)
-                    .map(([priority, count]) => {
-                        if (count === 0) return '';
-                        const color = priority >= 4 ? 'text-danger' : priority >= 2 ? 'text-warning' : 'text-muted';
-                        return `<div class="${color}">P${priority}: <strong>${count}</strong></div>`;
-                    })
-                    .filter(html => html !== '')
-                    .join('');
+                const totalPending = Object.values(data.pending_by_priority).reduce((a, b) => a + b, 0);
+                const breakdownHtml = totalPending > 0 
+                    ? `<div class="text-muted">Pending: <strong>${totalPending}</strong></div>`
+                    : '<div class="text-muted">No pending tasks</div>';
                 
-                document.getElementById('priorityBreakdown').innerHTML = breakdownHtml || 
-                    '<div class="text-muted">No pending tasks</div>';
+                document.getElementById('priorityBreakdown').innerHTML = breakdownHtml;
             }
             
             // Update timing estimates

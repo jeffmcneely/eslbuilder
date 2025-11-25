@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+
+{% block title %}Health Check{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+  <h1>Health Check</h1>
+
+  <div class="row">
+    <div class="col-md-6">
+      <h3>API Endpoints</h3>
+      <ul class="list-group">
+        {% for ep, status in results.items() if ep.startswith('/') %}
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+          {{ ep }}
+          {% if status %}
+          <span class="badge bg-success">✅</span>
+          {% else %}
+          <span class="badge bg-danger">❌</span>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+
+    <div class="col-md-6">
+      <h3>External Services</h3>
+      <ul class="list-group">
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+          LOCAL_LLM_URL
+          {% if results.get('LOCAL_LLM_URL') %}
+          <span class="badge bg-success">✅</span>
+          {% else %}
+          <span class="badge bg-danger">❌</span>
+          {% endif %}
+        </li>
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+          COMFYUI_SERVER
+          {% if results.get('COMFYUI_SERVER') %}
+          <span class="badge bg-success">✅</span>
+          {% else %}
+          <span class="badge bg-danger">❌</span>
+          {% endif %}
+        </li>
+      </ul>
+
+      <h3>Connections</h3>
+      <ul class="list-group">
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+          POSTGRES_CONNECTION
+          {% if results.get('POSTGRES_CONNECTION') %}
+          <span class="badge bg-success">✅</span>
+          {% else %}
+          <span class="badge bg-danger">❌</span>
+          {% endif %}
+        </li>
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+          CELERY_BROKER_URL ({{ results.get('CELERY_BROKER_URL') or 'unknown' }})
+          {% if results.get('CELERY_BROKER_URL') and results['CELERY_BROKER_URL'] != False %}
+          <span class="badge bg-success">✅</span>
+          {% else %}
+          <span class="badge bg-danger">❌</span>
+          {% endif %}
+        </li>
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+          CELERY_RESULT_BACKEND ({{ results.get('CELERY_RESULT_BACKEND') or 'unknown' }})
+          {% if results.get('CELERY_RESULT_BACKEND') and results['CELERY_RESULT_BACKEND'] != False %}
+          <span class="badge bg-success">✅</span>
+          {% else %}
+          <span class="badge bg-danger">❌</span>
+          {% endif %}
+        </li>
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+          STORAGE_DIRECTORY writable
+          {% if results.get('STORAGE_DIRECTORY') %}
+          <span class="badge bg-success">✅</span>
+          {% else %}
+          <span class="badge bg-danger">❌</span>
+          {% endif %}
+        </li>
+      </ul>
+
+      <h3>Environment Variables</h3>
+      <ul class="list-group">
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+          DICTIONARY_API_KEY set
+          {% if results.get('DICTIONARY_API_KEY') %}
+          <span class="badge bg-success">✅</span>
+          {% else %}
+          <span class="badge bg-danger">❌</span>
+          {% endif %}
+        </li>
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+          OPENAI_API_KEY set
+          {% if results.get('OPENAI_API_KEY') %}
+          <span class="badge bg-success">✅</span>
+          {% else %}
+          <span class="badge bg-danger">❌</span>
+          {% endif %}
+        </li>
+      </ul>
+
+      <h3>Configuration Values</h3>
+      <ul class="list-group">
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+          DEBUG_TIMING: {{ results.get('DEBUG_TIMING') }}
+        </li>
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+          CELERYD_LOG_LEVEL: {{ results.get('CELERYD_LOG_LEVEL') }}
+        </li>
+      </ul>
+    </div>
+  </div>
+</div>
+{% endblock %}

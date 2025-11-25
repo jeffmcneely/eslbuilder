@@ -1,6 +1,7 @@
 import os
 import zipfile
 import logging
+import logging.config
 from pathlib import Path
 from flask import (
     Flask,
@@ -15,6 +16,15 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 from dotenv import load_dotenv
+import json
+
+# Configure logging to not disable existing loggers (important for Gunicorn)
+logging.config.dictConfig(
+    {
+        "version": 1,
+        "disable_existing_loggers": False,
+    }
+)
 
 logger = logging.getLogger(__name__)
 
@@ -387,7 +397,160 @@ def list_log_files():
 # Routes
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return redirect("/health")
+
+
+@app.route("/health")
+def health():
+    import requests
+    import psycopg2
+    import redis
+    import pika
+    from urllib.parse import urlparse
+
+    results = {}
+
+    # API Endpoints
+    endpoints = [
+        "/build_dictionary",
+        "/build_assets",
+        "/moderator/",
+        "/automod/",
+        "/build_package",
+        "/build_stories",
+        "/view_stories",
+        "/database",
+        "/celery_status",
+        "/logs",
+        "/build_tests",
+        "/view_tests",
+        "/migration",
+    ]
+
+    with app.test_client() as client:
+        for ep in endpoints:
+            try:
+                resp = client.get(ep)
+                results[ep] = resp.status_code == 200
+            except Exception as e:
+                logger.error(f"Health check failed for {ep}: {e}")
+                results[ep] = False
+
+    # External services
+    local_llm = os.getenv("LOCAL_LLM_URL")
+    if local_llm:
+        try:
+            resp = requests.get(f"http://{local_llm}/", timeout=1)
+            results["LOCAL_LLM_URL"] = resp.status_code == 200
+        except:
+            results["LOCAL_LLM_URL"] = False
+    else:
+        results["LOCAL_LLM_URL"] = False
+        logger.warning("LOCAL_LLM_URL not set")
+
+    comfy = os.getenv("COMFYUI_SERVER")
+    if comfy:
+        try:
+            resp = requests.get(comfy, timeout=1)
+            results["COMFYUI_SERVER"] = resp.status_code == 200
+        except:
+            results["COMFYUI_SERVER"] = False
+    else:
+        results["COMFYUI_SERVER"] = False
+        logger.warning("COMFYUI_SERVER not set")
+
+    # Connections
+    postgres_conn = os.getenv("POSTGRES_CONNECTION")
+    if postgres_conn:
+        try:
+            conn = psycopg2.connect(postgres_conn, connect_timeout=1)
+            conn.close()
+            results["POSTGRES_CONNECTION"] = True
+        except:
+            results["POSTGRES_CONNECTION"] = False
+    else:
+        results["POSTGRES_CONNECTION"] = False
+        logger.warning("POSTGRES_CONNECTION not set")
+
+    broker_url = os.getenv("CELERY_BROKER_URL")
+    if broker_url:
+        if "amqp://" in broker_url:
+            try:
+                parsed = urlparse(broker_url)
+                credentials = pika.PlainCredentials(
+                    parsed.username or "guest", parsed.password or "guest"
+                )
+                parameters = pika.ConnectionParameters(
+                    host=parsed.hostname or "localhost",
+                    port=parsed.port or 5672,
+                    virtual_host=parsed.path.lstrip("/") or "/",
+                    credentials=credentials,
+                    connection_attempts=1,
+                    socket_timeout=1,
+                )
+                connection = pika.BlockingConnection(parameters)
+                connection.close()
+                results["CELERY_BROKER_URL"] = "rabbitmq"
+            except:
+                results["CELERY_BROKER_URL"] = False
+        elif "redis" in broker_url:
+            try:
+                r = redis.from_url(broker_url, socket_timeout=1)
+                r.ping()
+                r.close()
+                results["CELERY_BROKER_URL"] = "redis"
+            except:
+                results["CELERY_BROKER_URL"] = False
+        else:
+            results["CELERY_BROKER_URL"] = False
+    else:
+        results["CELERY_BROKER_URL"] = False
+        logger.warning("CELERY_BROKER_URL not set")
+
+    backend_url = os.getenv("CELERY_RESULT_BACKEND")
+    if backend_url:
+        if "redis" in backend_url:
+            try:
+                r = redis.from_url(backend_url, socket_timeout=1)
+                r.ping()
+                r.close()
+                results["CELERY_RESULT_BACKEND"] = "redis"
+            except:
+                results["CELERY_RESULT_BACKEND"] = False
+        else:
+            results["CELERY_RESULT_BACKEND"] = False
+    else:
+        results["CELERY_RESULT_BACKEND"] = False
+        logger.warning("CELERY_RESULT_BACKEND not set")
+
+    storage_dir = os.getenv("STORAGE_DIRECTORY")
+    if storage_dir:
+        results["STORAGE_DIRECTORY"] = os.access(storage_dir, os.W_OK)
+    else:
+        results["STORAGE_DIRECTORY"] = False
+        logger.warning("STORAGE_DIRECTORY not set")
+
+    dict_key = os.getenv("DICTIONARY_API_KEY")
+    if dict_key:
+        results["DICTIONARY_API_KEY"] = True
+    else:
+        results["DICTIONARY_API_KEY"] = False
+        logger.warning("DICTIONARY_API_KEY not set")
+
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
+        results["OPENAI_API_KEY"] = True
+    else:
+        results["OPENAI_API_KEY"] = False
+        logger.warning("OPENAI_API_KEY not set")
+
+    debug_timing = os.getenv("DEBUG_TIMING", "0")
+    results["DEBUG_TIMING"] = debug_timing
+
+    celery_log_level = os.getenv("CELERYD_LOG_LEVEL", "DEBUG")
+    results["CELERYD_LOG_LEVEL"] = celery_log_level
+
+    return render_template("health.html", results=results)
 
 
 @app.route("/init_database")
@@ -749,6 +912,9 @@ def build_assets():
         except (ValueError, TypeError):
             limit = 0
 
+        # Parse dry_run checkbox
+        dry_run = request.form.get("dry_run") == "1"
+
         # Use default database (PostgreSQL or SQLite based on config)
         db_path = None  # Let Dictionary class decide based on environment
 
@@ -765,6 +931,7 @@ def build_assets():
                 "image_model": image_model,
                 "image_size": image_size,
                 "limit": limit,
+                "dry_run": dry_run,
             },
         )
         limit_msg = (
@@ -772,8 +939,21 @@ def build_assets():
             if limit > 0
             else ""
         )
-        flash(f"Assets build started{limit_msg} (task id: {task.id})", "info")
+        dry_run_msg = " (DRY RUN)" if dry_run else ""
+        flash(
+            f"Assets build started{limit_msg}{dry_run_msg} (task id: {task.id})", "info"
+        )
         return redirect(url_for("task_status", task_id=task.id))
+
+    # Check for dry run results
+    dry_run_data = None
+    dry_run_file = LOGS_DIR / "dry_run.json"
+    if dry_run_file.exists():
+        try:
+            with open(dry_run_file, "r") as f:
+                dry_run_data = json.load(f)
+        except Exception as e:
+            logger.warning(f"Failed to load dry run data: {e}")
 
     return render_template(
         "build_assets.html",
@@ -782,6 +962,7 @@ def build_assets():
         image_models=IMAGE_MODELS,
         image_sizes=IMAGE_SIZES,
         outdir=ASSET_DIR,
+        dry_run_data=dry_run_data,
     )
 
 
@@ -818,6 +999,8 @@ def build_package():
 @app.route("/build_package_db_only", methods=["POST"])
 def build_package_db_only():
     """Export database tables only (PostgreSQL -> SQLite) without packaging assets"""
+    package_dir = request.form.get("packagedir", PACKAGE_DIR)
+
     try:
         # For DB-only export, we just need to determine output path
         if POSTGRES_CONN:
@@ -829,16 +1012,21 @@ def build_package_db_only():
         # It writes to STORAGE_DIRECTORY/assets/db.sqlite
         output_dir = ASSET_DIR
 
-        # Enqueue only the database export task
-        task = celery.send_task(
-            "scripts.celery_tasks.export_database_tables", args=[db_path, output_dir]
-        )
+        # Import task functions for chaining
+        from celery_tasks import export_database_tables, create_bundle_task
+        from celery import chain
+
+        # Chain the tasks: export first, then create bundle after completion
+        chain_result = chain(
+            export_database_tables.s(db_path, output_dir),
+            create_bundle_task.s(package_dir).set(priority=5),
+        ).apply_async()
 
         return jsonify(
             {
                 "status": "success",
                 "message": "Database export started",
-                "task_id": task.id,
+                "task_id": chain_result.id,
             }
         )
     except Exception as e:
@@ -1453,12 +1641,12 @@ def api_celery_status():
                 pending_count = redis_client.llen(queue_name)
 
         except Exception as broker_error:
-            # If broker inspection fails, fall back to reserved count
+            # If broker inspection fails, fall back to 0
             print(f"[api_celery_status] Broker queue inspection failed: {broker_error}")
             import traceback
 
             traceback.print_exc()
-            pending_count = reserved_count
+            pending_count = 0
 
         # Get timing stats for later use
         avg_audio_time = 0
@@ -1653,6 +1841,9 @@ def api_celery_status():
         except Exception as timing_error:
             print(f"[api_celery_status] Error calculating timing: {timing_error}")
 
+        # Create pending_by_priority dict with all pending tasks under priority 0
+        pending_by_priority = {"0": pending_count}
+
         return jsonify(
             {
                 "success": True,
@@ -1661,6 +1852,7 @@ def api_celery_status():
                 "scheduled_count": scheduled_count,
                 "reserved_count": reserved_count,
                 "pending_count": pending_count,
+                "pending_by_priority": pending_by_priority,
                 "active_tasks": formatted_active,
                 "scheduled_tasks": formatted_scheduled,
                 "reserved_tasks": formatted_reserved,
@@ -1686,6 +1878,7 @@ def api_celery_status():
                     "scheduled_count": 0,
                     "reserved_count": 0,
                     "pending_count": 0,
+                    "pending_by_priority": {"0": 0},
                     "active_tasks": [],
                     "scheduled_tasks": [],
                     "reserved_tasks": [],
