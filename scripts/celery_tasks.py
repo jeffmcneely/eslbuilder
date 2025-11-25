@@ -708,6 +708,7 @@ def generate_all_assets(
     image_model: str = "gpt-image-1",
     image_size: str = "vertical",
     limit: int = 0,
+    dry_run: bool = False,
 ) -> Dict:
     """
     Generate all assets for all words in database.
@@ -742,6 +743,8 @@ def generate_all_assets(
     # Load existing filenames from Redis cache
     logger.info("Loading existing assets from Redis cache...")
     try:
+        from scripts.moderator import scan_asset_directory_to_redis, get_cached_assets
+
         scan_asset_directory_to_redis(output_dir, False)
         existing_files = get_cached_assets()
         logger.info(f"Found {len(existing_files)} existing asset files in cache")
@@ -793,20 +796,25 @@ def generate_all_assets(
             word_audio_file = f"word_{uuid}_0.aac"
             if word_audio_file not in existing_files and generate_audio:
                 logger.debug(f"Queuing word audio task: {word_audio_file} {word.word}")
-                audio_task = generate_word_audio_task.apply_async(
-                    args=(
-                        word.word,
-                        uuid,
-                        os.path.join(output_dir, "audio"),
-                        audio_model,
-                        audio_voice,
-                    ),
-                    priority=3,
-                )
-                word_result["word_audio"] = {
-                    "task_id": audio_task.id,
-                    "status": "queued",
-                }
+                if not dry_run:
+                    audio_task = generate_word_audio_task.apply_async(
+                        args=(
+                            word.word,
+                            uuid,
+                            os.path.join(output_dir, "audio"),
+                            audio_model,
+                            audio_voice,
+                        ),
+                        priority=3,
+                    )
+                    word_result["word_audio"] = {
+                        "task_id": audio_task.id,
+                        "status": "queued",
+                    }
+                else:
+                    word_result["word_audio"] = {
+                        "status": "would_queue",
+                    }
                 tasks_queued += 1
             else:
                 word_result["word_audio"] = {"status": "skipped", "reason": "exists"}
@@ -822,21 +830,26 @@ def generate_all_assets(
                     logger.debug(
                         f"Queuing definition audio task: {def_audio_file} {defn.definition}"
                     )
-                    audio_task = generate_definition_audio_task.apply_async(
-                        args=(
-                            defn.definition,
-                            uuid,
-                            defn.id,
-                            os.path.join(output_dir, "audio"),
-                            0,
-                            audio_model,
-                            audio_voice,
-                        ),
-                        priority=3,
-                    )
-                    def_results["audio_tasks"].append(
-                        {"i": 0, "task_id": audio_task.id, "status": "queued"}
-                    )
+                    if not dry_run:
+                        audio_task = generate_definition_audio_task.apply_async(
+                            args=(
+                                defn.definition,
+                                uuid,
+                                defn.id,
+                                os.path.join(output_dir, "audio"),
+                                0,
+                                audio_model,
+                                audio_voice,
+                            ),
+                            priority=3,
+                        )
+                        def_results["audio_tasks"].append(
+                            {"i": 0, "task_id": audio_task.id, "status": "queued"}
+                        )
+                    else:
+                        def_results["audio_tasks"].append(
+                            {"i": 0, "status": "would_queue"}
+                        )
                     tasks_queued += 1
                 else:
                     def_results["audio_tasks"].append(
@@ -856,26 +869,34 @@ def generate_all_assets(
                         logger.debug(
                             f"Queuing definition image task: {def_image_file} {defn.definition}"
                         )
-                        image_task = generate_definition_image_task.apply_async(
-                            args=(
-                                defn.definition,
-                                uuid,
-                                defn.id,
-                                os.path.join(output_dir, "image"),
-                                word.word,
-                                variant_i,
-                                image_model,
-                                image_size,
-                            ),
-                            priority=2,
-                        )
-                        def_results["image_tasks"].append(
-                            {
-                                "i": variant_i,
-                                "task_id": image_task.id,
-                                "status": "queued",
-                            }
-                        )
+                        if not dry_run:
+                            image_task = generate_definition_image_task.apply_async(
+                                args=(
+                                    defn.definition,
+                                    uuid,
+                                    defn.id,
+                                    os.path.join(output_dir, "image"),
+                                    word.word,
+                                    variant_i,
+                                    image_model,
+                                    image_size,
+                                ),
+                                priority=2,
+                            )
+                            def_results["image_tasks"].append(
+                                {
+                                    "i": variant_i,
+                                    "task_id": image_task.id,
+                                    "status": "queued",
+                                }
+                            )
+                        else:
+                            def_results["image_tasks"].append(
+                                {
+                                    "i": variant_i,
+                                    "status": "would_queue",
+                                }
+                            )
                         tasks_queued += 1
                     else:
                         def_results["image_tasks"].append(
@@ -936,16 +957,17 @@ def generate_all_assets(
                 logger.info(
                     f"Queueing story audio task for {story.uuid} ({story.title}): {len(missing_files)} missing files"
                 )
-                story_task = generate_story_audio_task.apply_async(
-                    args=(
-                        story.uuid,
-                        db_path,
-                        os.path.join(output_dir, "audio"),
-                        audio_model,
-                        audio_voice,
-                    ),
-                    priority=4,
-                )
+                if not dry_run:
+                    story_task = generate_story_audio_task.apply_async(
+                        args=(
+                            story.uuid,
+                            db_path,
+                            os.path.join(output_dir, "audio"),
+                            audio_model,
+                            audio_voice,
+                        ),
+                        priority=4,
+                    )
                 story_tasks_queued += 1
             else:
                 logger.info(
@@ -960,7 +982,7 @@ def generate_all_assets(
     # Close db instance (no-op with connection pooling, but kept for clarity)
     db.close()
 
-    return {
+    result_dict = {
         "status": "success",
         "words_processed": len(words),
         "entries_processed": len(results),
@@ -969,7 +991,20 @@ def generate_all_assets(
         "story_tasks_queued": story_tasks_queued,
         "story_tasks_skipped": story_tasks_skipped,
         "output_dir": output_dir,
+        "dry_run": dry_run,
     }
+
+    # Save dry run results to file
+    if dry_run:
+        dry_run_file = LOGS_DIR / "dry_run.json"
+        try:
+            with open(dry_run_file, "w") as f:
+                json.dump(result_dict, f, indent=2)
+            logger.info(f"Dry run results saved to {dry_run_file}")
+        except Exception as e:
+            logger.error(f"Failed to save dry run results: {e}")
+
+    return result_dict
 
 
 # ===== Packaging Tasks =====
@@ -2335,11 +2370,239 @@ def create_bundle_task(self, chord_results, package_dir: str) -> Dict:
         import traceback
 
         logger.error(f"Traceback: {traceback.format_exc()}")
-        return {"status": "error", "error": str(e)}
+
+
+# ===== Moderator Tasks =====
+
+
+@app.task(base=LoggingTask, bind=True)
+def collect_definitions_with_images_task(
+    self,
+    asset_dir: str,
+    starting_letter: str = None,
+    level: str = None,
+    function_label: str = None,
+    min_score: int = 5,
+    page: int = 1,
+    limit: int = 500,
+) -> Dict[str, any]:
+    """Collect definitions that have images from the database and Redis cache (or filesystem fallback).
+
+    This is the async version of the moderator API endpoint.
+    """
+    from libs.sqlite_dictionary import Flags
+    from scripts.moderator import (
+        get_redis_client,
+        scan_asset_directory_to_redis,
+        list_images_for,
+        REDIS_ASSETS_KEY,
+    )
+    import time
+    import re
+
+    overall_start = time.time()
+
+    logger.info(
+        f"[COLLECT_DEFINITIONS] Starting collection: asset_dir={asset_dir}, starting_letter={starting_letter}, level={level}, function_label={function_label}, min_score={min_score}, page={page}, limit={limit}"
+    )
+
+    # Try to ensure Redis cache is populated (if Redis is available)
+    redis = get_redis_client()
+    cache_size = 0
+    using_redis = False
+
+    if redis:
+        try:
+            cache_size = redis.scard(REDIS_ASSETS_KEY)
+        except Exception:
+            cache_size = 0
+
+        if cache_size == 0:
+            logger.info(
+                f"[COLLECT_DEFINITIONS] Redis cache empty, scanning asset directory..."
+            )
+            scan_asset_directory_to_redis(asset_dir, True)
+            try:
+                cache_size = redis.scard(REDIS_ASSETS_KEY)
+                using_redis = cache_size > 0
+            except Exception:
+                cache_size = 0
+            logger.info(
+                f"[COLLECT_DEFINITIONS] Cache populated with {cache_size} assets"
+            )
+        else:
+            using_redis = True
+            logger.info(f"[COLLECT_DEFINITIONS] Using Redis cache ({cache_size} files)")
+    else:
+        logger.info(
+            f"[COLLECT_DEFINITIONS] Redis not available, will use filesystem fallback"
+        )
+
+    db = Dictionary
+    rows = []
+    total_count = 0
+    total_pages = 0
+
+    try:
+        # Calculate offset for database-level pagination
+        offset = (page - 1) * limit
+
+        # Get total count for pagination info (without limit/offset)
+        count_query_start = time.time()
+        total_count = db.count_definitions_with_words(
+            starting_letter=starting_letter,
+            level=level,
+            function_label=function_label,
+            min_score=min_score,
+        )
+        count_query_time = time.time() - count_query_start
+
+        # Get paginated results from database
+        query_start = time.time()
+        results = db.get_all_definitions_with_words(
+            limit=limit,
+            offset=offset,
+            starting_letter=starting_letter,
+            level=level,
+            function_label=function_label,
+            min_score=min_score,
+        )
+        query_time = time.time() - query_start
+        logger.info(
+            f"[COLLECT_DEFINITIONS] SQL query returned {len(results)} definitions"
+        )
+
+        total_pages = (total_count + limit - 1) // limit  # Ceiling division
+        lookup_start = time.time()
+        lookup_count = 0
+        image_found_count = 0
+
+        # Collect all uuid/sid combinations that have images for batch moderation lookup
+        moderation_queries = []
+
+        for r in results:
+            lookup_count += 1
+            # Pass asset_dir for filesystem fallback
+            images = list_images_for(r["uuid"], r["def_id"], asset_dir)
+            if images:
+                image_found_count += 1
+                flags = Flags.from_int(r["flags"])
+
+                # Parse images to collect moderation query params
+                for img_filename in images:
+                    # Extract uuid, sid, variant from filename like "image_uuid_sid_variant.ext"
+                    base_name = Path(img_filename).name
+                    match = re.match(
+                        r"^image_([0-9a-fA-F\-]+)_(\d+)_(\d+)\.(?:png|jpg|heic)$",
+                        base_name,
+                    )
+                    if match:
+                        img_uuid, img_sid, img_variant = match.groups()
+                        moderation_queries.append(
+                            (img_uuid, int(img_sid), int(img_variant))
+                        )
+
+                rows.append(
+                    {
+                        "uuid": r["uuid"],
+                        "id": r["def_id"],
+                        "word": r["word"],
+                        "functional_label": r["functional_label"],
+                        "flags": {
+                            "offensive": flags.offensive,
+                            "british": flags.british,
+                            "us": flags.us,
+                            "old_fashioned": flags.old_fashioned,
+                            "informal": flags.informal,
+                        },
+                        "definition": r["definition"],
+                        "images": images,
+                        "moderation_results": {},  # Will be populated below
+                    }
+                )
+
+        # Batch fetch moderation results
+        if moderation_queries:
+            moderation_results = {}
+            try:
+                # Build query for all moderation results at once
+                placeholders = ",".join(["(%s,%s,%s)"] * len(moderation_queries))
+                query_params = []
+                for uuid_val, sid_val, variant_val in moderation_queries:
+                    query_params.extend([uuid_val, sid_val, variant_val])
+
+                mod_rows = db.execute_fetchall(
+                    f"""SELECT word_uuid, sid, variant, represents_word_def, has_multiple_objects, 
+                               is_offensive, looks_like_aircraft_carrier, looks_like_british_flag, image_score, analyzed_at
+                        FROM moderation_results 
+                        WHERE (word_uuid, sid, variant) IN ({placeholders})""",
+                    query_params,
+                )
+
+                # Organize by (uuid, sid, variant) key
+                for mod_row in mod_rows:
+                    key = (mod_row["word_uuid"], mod_row["sid"], mod_row["variant"])
+                    moderation_results[key] = {
+                        "represents_word_def": mod_row["represents_word_def"],
+                        "has_multiple_objects": mod_row["has_multiple_objects"],
+                        "is_offensive": mod_row["is_offensive"],
+                        "looks_like_aircraft_carrier": mod_row[
+                            "looks_like_aircraft_carrier"
+                        ],
+                        "looks_like_british_flag": mod_row["looks_like_british_flag"],
+                        "image_score": mod_row["image_score"],
+                        "analyzed_at": (
+                            mod_row["analyzed_at"].isoformat()
+                            if mod_row["analyzed_at"]
+                            else None
+                        ),
+                    }
+            except Exception as e:
+                logger.debug(
+                    f"[COLLECT_DEFINITIONS] Error fetching moderation results: {e}"
+                )
+                moderation_results = {}
+
+            # Assign moderation results to each row's images
+            for row in rows:
+                row_moderation = {}
+                for img_filename in row["images"]:
+                    base_name = Path(img_filename).name
+                    match = re.match(
+                        r"^image_([0-9a-fA-F\-]+)_(\d+)_(\d+)\.(?:png|jpg|heic)$",
+                        base_name,
+                    )
+                    if match:
+                        img_uuid, img_sid, img_variant = match.groups()
+                        key = (img_uuid, int(img_sid), int(img_variant))
+                        row_moderation[img_filename] = moderation_results.get(key, {})
+                row["moderation_results"] = row_moderation
+
+        lookup_time = time.time() - lookup_start
+        total_time = time.time() - overall_start
+
+        logger.info(
+            f"[COLLECT_DEFINITIONS] Image lookups: {lookup_count} definitions checked, {image_found_count} with images, took {lookup_time:.4f}s ({ 'Redis' if using_redis else 'filesystem'})"
+        )
+        logger.info(
+            f"[COLLECT_DEFINITIONS] Total time: {total_time:.4f}s (count_query={count_query_time:.4f}s, query={query_time:.4f}s, lookups={lookup_time:.4f}s)"
+        )
+
+        # No need for Python-side pagination - results are already paginated from database
+        paginated_rows = rows
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
+
+    return {
+        "rows": paginated_rows,
+        "total_count": total_count,
+        "total_pages": total_pages,
+        "current_page": page,
+    }
 
 
 # Expose celery app for CLI
 celery_app = app
-
-# Import automod tasks for Celery worker discovery
-from scripts.moderator import get_cached_assets, scan_asset_directory_to_redis
