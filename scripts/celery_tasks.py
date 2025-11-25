@@ -1745,7 +1745,9 @@ def package_all_assets(self, db_path: str, asset_dir: str, package_dir: str) -> 
 
     # Also include database export task
     logger.info("Queuing database export task (PostgreSQL -> SQLite)")
-    export_task = export_database_tables.signature((db_path, asset_dir))
+    export_task = app.signature(
+        "scripts.celery_tasks.export_database_tables", args=(db_path, asset_dir)
+    )
     packaging_tasks.append(export_task)
 
     # Use chord to run all packaging tasks in parallel, then create bundle when all complete
@@ -2238,14 +2240,18 @@ def rename_image_variant(self, asset_dir: str, uuid: str, def_id: int) -> Dict:
 
 
 @app.task(base=LoggingTask, bind=True)
-def create_bundle_task(self, chord_results, package_dir: str) -> Dict:
+def create_bundle_task(self, chord_results=None, package_dir=None) -> Dict:
     """
     Create a timestamped zip bundle of all files in PACKAGE_DIR.
     This runs as a background task to avoid blocking the Flask worker.
 
     Args:
-        chord_results: Results from the chord tasks (packaging tasks) - passed as list by Celery
-        package_dir: Path to the package directory to bundle
+        chord_results: Results from the chord tasks (packaging tasks) - passed as list by Celery.
+                       When called as a chord callback, this will be the list of results.
+                       When called directly, pass None or omit this parameter.
+        package_dir: Path to the package directory to bundle.
+                     When called as a chord callback, chord_results contains this value.
+                     When called directly, pass this explicitly.
 
     Returns:
         Dict with bundle creation results
@@ -2255,11 +2261,13 @@ def create_bundle_task(self, chord_results, package_dir: str) -> Dict:
     import shutil
     from datetime import datetime
 
-    logger.info(f"Starting bundle creation for: {package_dir}")
-
-    # Log summary of chord results
-    if chord_results and isinstance(chord_results, list):
-        logger.info(f"Received {len(chord_results)} results from chord tasks")
+    # Handle both chord callback and direct invocation
+    # When used as chord callback: chord_results is a list, package_dir is actually in chord_results
+    # When called directly: chord_results is None, package_dir is provided
+    if isinstance(chord_results, list):
+        # Chord callback mode: results are in the list, but we need package_dir
+        # In this case, package_dir was passed via signature and is in the second arg
+        logger.info(f"Chord callback mode: received {len(chord_results)} results")
         success_count = sum(
             1
             for r in chord_results
@@ -2267,10 +2275,29 @@ def create_bundle_task(self, chord_results, package_dir: str) -> Dict:
         )
         error_count = len(chord_results) - success_count
         logger.info(f"Chord results: {success_count} successful, {error_count} failed")
+    elif isinstance(chord_results, str):
+        # Chord callback mode where package_dir was passed as first positional arg
+        logger.info(f"Direct string argument mode: package_dir={chord_results}")
+        package_dir = chord_results
+        chord_results = None
+    elif chord_results is None:
+        # Direct invocation mode
+        logger.info(f"Direct invocation mode: package_dir={package_dir}")
     else:
-        logger.info(
-            f"No chord results or direct task call (type: {type(chord_results)})"
+        # Unexpected format - log warning but continue
+        logger.warning(
+            f"Unexpected chord_results type: {type(chord_results)}, value: {chord_results}"
         )
+        # Try to treat chord_results as package_dir if it's a string-like value
+        if hasattr(chord_results, '__str__'):
+            package_dir = str(chord_results)
+            chord_results = None
+
+    if not package_dir:
+        logger.error("No package_dir provided")
+        return {"status": "error", "error": "No package_dir provided"}
+
+    logger.info(f"Starting bundle creation for: {package_dir}")
 
     try:
         # Clean up any existing bundle files first

@@ -161,10 +161,14 @@ def convert_test_database(
         logger.info(f"  Questions: {sqlite_question_count}")
         logger.info(f"  Answers: {sqlite_answer_count}")
 
+        # Close connection before VACUUM (VACUUM cannot run in a transaction)
+        conn.commit()
+        conn.close()
+
         # Run VACUUM to optimize the database
         logger.info("Optimizing SQLite database...")
-        cursor.execute("VACUUM")
-
+        conn = sqlite3.connect(sqlite_path)
+        conn.execute("VACUUM")
         conn.close()
 
         # Verify file size
@@ -300,8 +304,13 @@ def convert_story_database(
                 conn.commit()
                 logger.info(f"  Stories, paragraphs, and story_words transferred")
                 logger.info(f"  Total story_words: {story_word_count}")
+            else:
+                logger.info("No stories found in PostgreSQL database")
         except Exception as e:
             logger.warning(f"Could not transfer stories: {e}")
+            import traceback
+
+            traceback.print_exc()
         logger.info("Verifying conversion...")
         cursor.execute("SELECT COUNT(*) FROM story")
         sqlite_story_count = cursor.fetchone()[0]
@@ -317,10 +326,14 @@ def convert_story_database(
         logger.info(f"  Paragraphs: {sqlite_paragraph_count}")
         logger.info(f"  Story Words: {sqlite_story_word_count}")
 
+        # Close connection before VACUUM (VACUUM cannot run in a transaction)
+        conn.commit()
+        conn.close()
+
         # Run VACUUM to optimize the database
         logger.info("Optimizing SQLite database...")
-        cursor.execute("VACUUM")
-
+        conn = sqlite3.connect(sqlite_path)
+        conn.execute("VACUUM")
         conn.close()
 
         # Verify file size
@@ -464,10 +477,14 @@ def convert_word_database(
         if sqlite_def_count != pg_def_count:
             logger.error("Definition count mismatch!")
 
+        # Close connection before VACUUM (VACUUM cannot run in a transaction)
+        conn.commit()
+        conn.close()
+
         # Run VACUUM to optimize the database
         logger.info("Optimizing SQLite database...")
-        cursor.execute("VACUUM")
-
+        conn = sqlite3.connect(sqlite_path)
+        conn.execute("VACUUM")
         conn.close()
 
         # Verify file size

@@ -26,7 +26,6 @@ SQLITE_WORD_SCHEMA = [
         UNIQUE(uuid, definition)
     )""",
     """CREATE INDEX IF NOT EXISTS idx_shortdef_uuid ON shortdef(uuid)""",
-
 ]
 SQLITE_STORY_SCHEMA = [
     """CREATE TABLE IF NOT EXISTS story (
@@ -53,8 +52,7 @@ SQLITE_STORY_SCHEMA = [
         story_uuid TEXT,
         word_uuid TEXT,
         paragraph_index INTEGER,
-        FOREIGN KEY(story_uuid) REFERENCES story(uuid) ON DELETE CASCADE,
-        FOREIGN KEY(word_uuid) REFERENCES words(uuid) ON DELETE CASCADE
+        FOREIGN KEY(story_uuid) REFERENCES story(uuid) ON DELETE CASCADE
         )""",
     """CREATE INDEX IF NOT EXISTS idx_story_words_uuid ON story_words(story_uuid)""",
     """CREATE INDEX IF NOT EXISTS idx_story_words_word_uuid ON story_words(word_uuid)""",
@@ -135,6 +133,7 @@ class Flags:
         if self.informal:
             val |= Flags.INFORMAL
         return val
+
 
 @dataclass(frozen=True)
 class Word:
@@ -230,51 +229,61 @@ class SQLiteDictionary:
     SQLite dictionary with WAL mode for concurrent access.
     Each instance has its own connection - do not share connections between threads.
     """
-    
-    def __init__(self, db_path: str = "Dictionary.sqlite", production_mode: bool = False):
+
+    def __init__(
+        self, db_path: str = "Dictionary.sqlite", production_mode: bool = False
+    ):
         """
         Initialize SQLite connection.
-        
+
         Args:
             db_path: Path to database file
             production_mode: If True, disables WAL mode (for production.sqlite)
-            
+
         Note: Database must already exist. Use /init_database Flask endpoint to create it first.
         """
         import os
-        
+
         # If db_path is just a filename, prefix with STORAGE_DIRECTORY
         if not os.path.isabs(db_path) and os.sep not in db_path:
             storage_dir = os.getenv("STORAGE_DIRECTORY", "/data/honeyspeak")
             db_path = os.path.join(storage_dir, db_path)
             print(f"[SQLiteDictionary] Using STORAGE_DIRECTORY: {storage_dir}")
-        
+
         self.db_path = db_path
         self.production_mode = production_mode
-        
+
         # Check if database exists
         if not Path(db_path).exists():
             print(f"[SQLiteDictionary ERROR] Database does not exist: {db_path}")
-            print(f"[SQLiteDictionary ERROR] Please initialize it first via /init_database endpoint")
-            raise FileNotFoundError(f"Database not found: {db_path}. Initialize it via /init_database endpoint first.")
-        
+            print(
+                f"[SQLiteDictionary ERROR] Please initialize it first via /init_database endpoint"
+            )
+            raise FileNotFoundError(
+                f"Database not found: {db_path}. Initialize it via /init_database endpoint first."
+            )
+
         # Open connection to existing database
-        print(f"[SQLiteDictionary] Opening connection to {db_path} (production_mode={production_mode})...")
+        print(
+            f"[SQLiteDictionary] Opening connection to {db_path} (production_mode={production_mode})..."
+        )
         self.connection = sqlite3.connect(
             self.db_path,
             timeout=30.0,
             check_same_thread=False,
-            isolation_level=None  # Autocommit mode - we'll use explicit transactions
+            isolation_level=None,  # Autocommit mode - we'll use explicit transactions
         )
         self.connection.row_factory = sqlite3.Row
-        
+
         # Set connection-level pragmas
         self.connection.execute("PRAGMA busy_timeout = 30000")
         self.connection.execute("PRAGMA foreign_keys = ON")
-        
+
         # Check if we're on a network filesystem (SMB/NFS) by checking the path
-        is_network_fs = str(db_path).startswith('/data/') or str(db_path).startswith('/mnt/')
-        
+        is_network_fs = str(db_path).startswith("/data/") or str(db_path).startswith(
+            "/mnt/"
+        )
+
         # If production mode, convert to DELETE journal mode
         if production_mode:
             print(f"[SQLiteDictionary] Converting to production mode (no WAL)...")
@@ -285,7 +294,9 @@ class SQLiteDictionary:
             try:
                 result = self.connection.execute("PRAGMA journal_mode").fetchone()
                 current_mode = result[0] if result else "unknown"
-                print(f"[SQLiteDictionary] Network FS detected - using existing journal mode: {current_mode}")
+                print(
+                    f"[SQLiteDictionary] Network FS detected - using existing journal mode: {current_mode}"
+                )
                 # Don't try to change it - just use what's there
             except Exception as e:
                 print(f"[SQLiteDictionary WARNING] Could not check journal mode: {e}")
@@ -295,27 +306,35 @@ class SQLiteDictionary:
                 result = self.connection.execute("PRAGMA journal_mode").fetchone()
                 current_mode = result[0] if result else "unknown"
                 print(f"[SQLiteDictionary] Current journal mode: {current_mode}")
-                
-                if current_mode.upper() != 'WAL':
+
+                if current_mode.upper() != "WAL":
                     print(f"[SQLiteDictionary] Attempting to set WAL mode...")
-                    result = self.connection.execute("PRAGMA journal_mode = WAL").fetchone()
-                    if result and result[0].upper() == 'WAL':
+                    result = self.connection.execute(
+                        "PRAGMA journal_mode = WAL"
+                    ).fetchone()
+                    if result and result[0].upper() == "WAL":
                         print(f"[SQLiteDictionary] Successfully enabled WAL mode")
                     else:
-                        print(f"[SQLiteDictionary WARNING] Could not enable WAL mode, using {result[0] if result else 'DELETE'} mode")
+                        print(
+                            f"[SQLiteDictionary WARNING] Could not enable WAL mode, using {result[0] if result else 'DELETE'} mode"
+                        )
             except Exception as wal_e:
-                print(f"[SQLiteDictionary WARNING] Journal mode check/set failed: {wal_e}")
-        
-        print(f"[SQLiteDictionary] Ready (mode={'production' if production_mode else 'development'})")
-    
+                print(
+                    f"[SQLiteDictionary WARNING] Journal mode check/set failed: {wal_e}"
+                )
+
+        print(
+            f"[SQLiteDictionary] Ready (mode={'production' if production_mode else 'development'})"
+        )
+
     def begin_immediate(self):
         """Start a write transaction with immediate lock."""
         self.connection.execute("BEGIN IMMEDIATE")
-    
+
     def commit(self):
         """Commit current transaction."""
         self.connection.commit()
-    
+
     def rollback(self):
         """Rollback current transaction."""
         try:
@@ -393,26 +412,35 @@ class SQLiteDictionary:
         """Get all words for a specific level (e.g., 'A1', 'A2', 'B1', 'B2', 'C1', 'C2')."""
         try:
             cursor = self.connection.cursor()
-            cursor.execute("SELECT * FROM words WHERE level = ? ORDER BY word", (level,))
+            cursor.execute(
+                "SELECT * FROM words WHERE level = ? ORDER BY word", (level,)
+            )
             return [Word.from_row(row) for row in cursor.fetchall()]
         except Exception as e:
             print(f"[get_words_by_level] Exception: {e}")
             return []
 
-    def get_all_definitions_with_words(self, limit: Optional[int] = None, offset: Optional[int] = None, starting_letter: Optional[str] = None, level: Optional[str] = None, function_label: Optional[str] = None) -> List[dict]:
+    def get_all_definitions_with_words(
+        self,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+        starting_letter: Optional[str] = None,
+        level: Optional[str] = None,
+        function_label: Optional[str] = None,
+    ) -> List[dict]:
         """
         Get all definitions with their word data in a single optimized query.
-        
+
         This eliminates the N+1 query problem when iterating through all words
         and their definitions (e.g., in the moderator page or asset generation).
-        
+
         Args:
             limit: Maximum number of rows to return
             offset: Number of rows to skip
             starting_letter: Filter by starting letter (a-z) or '-' for non-alphabetic
             level: Filter by CEFR level (e.g., 'A1', 'A2', 'B1', 'B2', 'C1', 'C2')
             function_label: Filter by function label (e.g., noun, verb, adjective, adverb)
-        
+
         Returns:
             List of dicts with keys: uuid, word, functional_label, flags, level, def_id, definition
         """
@@ -425,19 +453,19 @@ class SQLiteDictionary:
                 FROM words w
                 INNER JOIN shortdef s ON w.uuid = s.uuid
             """
-            
+
             params = []
             conditions = []
-            
+
             if starting_letter:
-                if starting_letter == '-':
+                if starting_letter == "-":
                     # Non-alphabetic: use GLOB for SQLite
                     conditions.append("LOWER(SUBSTR(w.word, 1, 1)) NOT GLOB '[a-z]'")
                 else:
                     # Specific letter
                     conditions.append("LOWER(SUBSTR(w.word, 1, 1)) = ?")
                     params.append(starting_letter.lower())
-            
+
             if level:
                 conditions.append("w.level = ?")
                 params.append(level)
@@ -445,32 +473,37 @@ class SQLiteDictionary:
             if function_label:
                 conditions.append("w.functional_label = ?")
                 params.append(function_label)
-            
+
             if conditions:
                 query += " WHERE " + " AND ".join(conditions)
-            
+
             query += " ORDER BY w.word, s.id"
-            
+
             if limit:
                 query += f" LIMIT {limit}"
             if offset:
                 query += f" OFFSET {offset}"
-            
+
             cursor.execute(query, params)
             return cursor.fetchall()
         except Exception as e:
             print(f"[get_all_definitions_with_words] Exception: {e}")
             return []
 
-    def count_definitions_with_words(self, starting_letter: Optional[str] = None, level: Optional[str] = None, function_label: Optional[str] = None) -> int:
+    def count_definitions_with_words(
+        self,
+        starting_letter: Optional[str] = None,
+        level: Optional[str] = None,
+        function_label: Optional[str] = None,
+    ) -> int:
         """
         Count definitions with their word data matching the given filters.
-        
+
         Args:
             starting_letter: Filter by starting letter (a-z) or '-' for non-alphabetic
             level: Filter by CEFR level (e.g., 'A1', 'A2', 'B1', 'B2', 'C1', 'C2')
             function_label: Filter by function label (e.g., noun, verb, adjective, adverb)
-        
+
         Returns:
             Count of matching definitions
         """
@@ -481,19 +514,19 @@ class SQLiteDictionary:
                 FROM words w
                 INNER JOIN shortdef s ON w.uuid = s.uuid
             """
-            
+
             params = []
             conditions = []
-            
+
             if starting_letter:
-                if starting_letter == '-':
+                if starting_letter == "-":
                     # Non-alphabetic: use GLOB for SQLite
                     conditions.append("LOWER(SUBSTR(w.word, 1, 1)) NOT GLOB '[a-z]'")
                 else:
                     # Specific letter
                     conditions.append("LOWER(SUBSTR(w.word, 1, 1)) = ?")
                     params.append(starting_letter.lower())
-            
+
             if level:
                 conditions.append("w.level = ?")
                 params.append(level)
@@ -501,10 +534,10 @@ class SQLiteDictionary:
             if function_label:
                 conditions.append("w.functional_label = ?")
                 params.append(function_label)
-            
+
             if conditions:
                 query += " WHERE " + " AND ".join(conditions)
-            
+
             cursor.execute(query, params)
             row = cursor.fetchone()
             return row["count"] if row else 0
@@ -714,12 +747,12 @@ class SQLiteDictionary:
     ) -> bool:
         """
         DEPRECATED: Add an external asset record.
-        
+
         This method is deprecated. Assets are now stored in the filesystem with predictable
         naming conventions and discovered via filesystem scanning during packaging.
         The external_assets table is maintained only for backwards compatibility with
         legacy database stats/query views.
-        
+
         Do not use this method for new code. Assets should be written directly to the
         filesystem using naming conventions: word_{uuid}_0.ext, shortdef_{uuid}_{id}.ext, etc.
         """
@@ -728,7 +761,7 @@ class SQLiteDictionary:
             "with predictable naming (word_{uuid}_0.ext, shortdef_{uuid}_{id}.ext, etc.). "
             "The external_assets table is read-only for legacy views.",
             DeprecationWarning,
-            stacklevel=2
+            stacklevel=2,
         )
         try:
             cursor = self.connection.cursor()
@@ -759,7 +792,7 @@ class SQLiteDictionary:
     ) -> int:
         """
         DEPRECATED: Delete an external asset record from the database.
-        
+
         This method is deprecated. The external_assets table is no longer actively used
         for asset tracking. Assets should be deleted from the filesystem directly.
         """
@@ -767,7 +800,7 @@ class SQLiteDictionary:
             "delete_asset() is deprecated. The external_assets table is read-only. "
             "Delete assets from the filesystem directly instead.",
             DeprecationWarning,
-            stacklevel=2
+            stacklevel=2,
         )
         try:
             cursor = self.connection.cursor()
@@ -784,7 +817,7 @@ class SQLiteDictionary:
     def delete_assets(self) -> int:
         """
         DEPRECATED: Delete all external asset records from the database.
-        
+
         This method is deprecated. The external_assets table is no longer actively used
         for asset tracking. Assets should be deleted from the filesystem directly.
         """
@@ -792,7 +825,7 @@ class SQLiteDictionary:
             "delete_assets() is deprecated. The external_assets table is read-only. "
             "Delete assets from the filesystem directly instead.",
             DeprecationWarning,
-            stacklevel=2
+            stacklevel=2,
         )
         try:
             cursor = self.connection.cursor()
