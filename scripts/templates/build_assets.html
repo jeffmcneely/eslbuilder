@@ -21,6 +21,13 @@
                         <small class="text-muted">0 = process all words (unlimited). 1 = process only first word, etc.</small>
                     </div>
                     
+                    <div class="form-check mb-3">
+                        <input type="checkbox" class="form-check-input" name="dry_run" id="dry_run" value="1">
+                        <label class="form-check-label" for="dry_run">
+                            Dry Run
+                        </label>
+                    </div>
+                    
                     <h5 id="audio-options-header">Audio Options</h5>
                     <div class="mb-3">
                         <div class="form-check">
@@ -109,4 +116,38 @@
         </div>
     </div>
 </div>
+
+{% if dry_run_data %}
+<div class="row mt-4" id="dry-run-results-row">
+    <div class="col-12">
+        <div class="card" id="dry-run-results-card">
+            <div class="card-body">
+                <h5 class="card-title" id="dry-run-results-header">Last Dry Run Results</h5>
+                <div class="row">
+                    <div class="col-md-6">
+                        <h6>Tasks Queued</h6>
+                        <ul class="list-unstyled">
+                            <li><strong>Word Audio:</strong> {{ dry_run_data.tasks_queued.word_audio|default(0) }}</li>
+                            <li><strong>Definition Audio:</strong> {{ dry_run_data.tasks_queued.definition_audio|default(0) }}</li>
+                            <li><strong>Definition Images:</strong> {{ dry_run_data.tasks_queued.definition_images|default(0) }}</li>
+                        </ul>
+                    </div>
+                    <div class="col-md-6">
+                        <h6>Tasks Skipped</h6>
+                        <ul class="list-unstyled">
+                            <li><strong>Word Audio:</strong> {{ dry_run_data.tasks_skipped.word_audio|default(0) }}</li>
+                            <li><strong>Definition Audio:</strong> {{ dry_run_data.tasks_skipped.definition_audio|default(0) }}</li>
+                            <li><strong>Definition Images:</strong> {{ dry_run_data.tasks_skipped.definition_images|default(0) }}</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="mt-3">
+                    <small class="text-muted">Dry run completed at: {{ dry_run_data.timestamp|default('Unknown') }}</small>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
 {% endblock %}
