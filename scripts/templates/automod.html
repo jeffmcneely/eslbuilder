@@ -204,6 +204,11 @@
           <td>Does this image look like a British flag?</td>
           <td><span class="desired-badge desired-false">✅ False</span></td>
         </tr>
+        <tr>
+            <td><strong>6</strong></td>
+            <td>Does this image show a city street?</td>
+            <td><span class="desired-badge desired-false">✅ False</span></td>
+        </tr>
       </tbody>
     </table>
   </div>
@@ -274,7 +279,7 @@
 
   function updateCard(data) {
     const { filename, uuid, sid, variant, word, functional_label, definition, 
-            represents_word_def, has_multiple_objects, is_offensive, looks_like_aircraft_carrier, looks_like_british_flag, analyzed_at } = data;
+            represents_word_def, has_multiple_objects, is_offensive, looks_like_aircraft_carrier, looks_like_british_flag, shows_city_street, analyzed_at } = data;
     
     // Check if card already exists
     let cardEl = document.getElementById(`card-${filename}`);
@@ -318,6 +323,7 @@
         ${getModerationIcon(3, is_offensive, false)}
         ${getModerationIcon(4, looks_like_aircraft_carrier, false)}
         ${getModerationIcon(5, looks_like_british_flag, false)}
+        ${getModerationIcon(6, shows_city_street, false)}
       </div>
       
       <div class="timestamp">
