@@ -158,7 +158,7 @@ def call_ollama_vision(
     system_prompt = (
         "You are a binary classifier. Answer ONLY with the word 'true' or 'false', nothing else."
         if not expect_json
-        else 'You are an image analyzer. Analyze the image and respond with a JSON object containing boolean values for each question. Format: {"represents_word_def": true/false, "has_multiple_objects": true/false, "is_offensive": true/false, "looks_like_aircraft_carrier": true/false, "looks_like_british_flag": true/false}'
+        else 'You are an image analyzer. Analyze the image and respond with a JSON object containing boolean values for each question. Format: {"represents_word_def": true/false, "has_multiple_objects": true/false, "is_offensive": true/false, "looks_like_aircraft_carrier": true/false, "looks_like_british_flag": true/false, "shows_city_street": true/false}'
     )
 
     payload = {
@@ -190,6 +190,7 @@ def call_ollama_vision(
                             "is_offensive",
                             "looks_like_aircraft_carrier",
                             "looks_like_british_flag",
+                            "shows_city_street",
                         }
                         if isinstance(parsed, dict) and expected_keys.issubset(
                             set(parsed.keys())
@@ -351,6 +352,7 @@ def emit_moderation_update(
     offensive: Optional[bool],
     aircraft_carrier: Optional[bool],
     british_flag: Optional[bool],
+    city_street: Optional[bool],
 ):
     """
     Emit WebSocket update for moderation result via Redis pub/sub.
@@ -369,6 +371,7 @@ def emit_moderation_update(
         offensive: Is image offensive?
         aircraft_carrier: Does this look like an aircraft carrier?
         british_flag: Does this look like a British flag?
+        city_street: Does this show a city street?
     """
     try:
         import json
@@ -398,6 +401,7 @@ def emit_moderation_update(
             "is_offensive": offensive,
             "looks_like_aircraft_carrier": aircraft_carrier,
             "looks_like_british_flag": british_flag,
+            "shows_city_street": city_street,
             "analyzed_at": datetime.now().isoformat(),
         }
 
@@ -526,9 +530,10 @@ def automod_image(filename: str):
 3. Is this image offensive?
 4. Does this look like an aircraft carrier?
 5. Does this image look like a British flag?
+6. Does this image show a city street?
 
 Respond with a JSON object containing boolean values for each question:
-{{"represents_word_def": true/false, "has_multiple_objects": true/false, "is_offensive": true/false, "looks_like_aircraft_carrier": true/false, "looks_like_british_flag": true/false}}"""
+{{"represents_word_def": true/false, "has_multiple_objects": true/false, "is_offensive": true/false, "looks_like_aircraft_carrier": true/false, "looks_like_british_flag": true/false, "shows_city_street": true/false}}"""
 
         logger.info(f"[automod_image] Combined prompt: {combined_prompt}")
         results = call_ollama_vision(image_b64, combined_prompt, expect_json=True)
@@ -544,9 +549,10 @@ Respond with a JSON object containing boolean values for each question:
         offensive = results.get("is_offensive")
         aircraft_carrier = results.get("looks_like_aircraft_carrier")
         british_flag = results.get("looks_like_british_flag")
+        city_street = results.get("shows_city_street")
 
         logger.info(
-            f"[automod_image] Results: represents={represents}, multiple={multiple}, offensive={offensive}, aircraft_carrier={aircraft_carrier}, british_flag={british_flag}"
+            f"[automod_image] Results: represents={represents}, multiple={multiple}, offensive={offensive}, aircraft_carrier={aircraft_carrier}, british_flag={british_flag}, city_street={city_street}"
         )
 
         # Upsert all results at once
@@ -559,6 +565,7 @@ Respond with a JSON object containing boolean values for each question:
             offensive=offensive,
             aircraft_carrier=aircraft_carrier,
             british_flag=british_flag,
+            city_street=city_street,
         )
 
         logger.info(f"[automod_image] Completed {filename}")
@@ -577,6 +584,7 @@ Respond with a JSON object containing boolean values for each question:
             offensive=offensive,
             aircraft_carrier=aircraft_carrier,
             british_flag=british_flag,
+            city_street=city_street,
         )
 
     finally:

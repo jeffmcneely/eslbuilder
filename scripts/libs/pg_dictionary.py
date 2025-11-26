@@ -70,12 +70,14 @@ POSTGRES_SCHEMA = [
         is_offensive BOOLEAN,
         looks_like_aircraft_carrier BOOLEAN,
         looks_like_british_flag BOOLEAN,
+        shows_city_street BOOLEAN,
         image_score INTEGER GENERATED ALWAYS AS (
             CASE WHEN represents_word_def = false THEN 3 ELSE 0 END +
             CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
             CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
             CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
-            CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
+            CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END +
+            CASE WHEN shows_city_street = true THEN 10 ELSE 0 END
         ) STORED,
         analyzed_at TIMESTAMP DEFAULT NOW(),
         PRIMARY KEY (word_uuid, sid, variant),
@@ -126,6 +128,9 @@ def _ensure_schema_once(connection_string: str, logger):
                     cursor.execute(
                         "ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS looks_like_british_flag BOOLEAN"
                     )
+                    cursor.execute(
+                        "ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS shows_city_street BOOLEAN"
+                    )
 
                     # Handle image_score column - check if it exists and what type it is
                     cursor.execute(
@@ -158,7 +163,8 @@ def _ensure_schema_once(connection_string: str, logger):
                                         CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
                                         CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
                                         CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
-                                        CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
+                                        CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END +
+                                        CASE WHEN shows_city_street = true THEN 10 ELSE 0 END
                                     ) STORED
                                 """
                                 )
@@ -182,7 +188,8 @@ def _ensure_schema_once(connection_string: str, logger):
                                                 CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
                                                 CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
                                                 CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
-                                                CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
+                                                CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END +
+                                                CASE WHEN shows_city_street = true THEN 10 ELSE 0 END
                                             ) STORED
                                         """
                                         )
@@ -211,7 +218,8 @@ def _ensure_schema_once(connection_string: str, logger):
                                 CASE WHEN has_multiple_objects = true THEN 3 ELSE 0 END +
                                 CASE WHEN is_offensive = true THEN 5 ELSE 0 END +
                                 CASE WHEN looks_like_aircraft_carrier = true THEN 10 ELSE 0 END +
-                                CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END
+                                CASE WHEN looks_like_british_flag = true THEN 10 ELSE 0 END +
+                                CASE WHEN shows_city_street = true THEN 10 ELSE 0 END
                             ) STORED
                         """
                         )
@@ -1051,6 +1059,7 @@ class PostgresDictionary:
         offensive: Optional[bool] = None,
         aircraft_carrier: Optional[bool] = None,
         british_flag: Optional[bool] = None,
+        city_street: Optional[bool] = None,
     ):
         """
         Insert or update moderation result for an image.
@@ -1065,14 +1074,15 @@ class PostgresDictionary:
             offensive: Is image offensive?
             aircraft_carrier: Does this look like an aircraft carrier?
             british_flag: Does this look like a British flag?
+            city_street: Does this show a city street?
         """
         conn = self._get_connection()
         try:
             with conn.cursor() as cursor:
                 cursor.execute(
                     """INSERT INTO moderation_results 
-                       (word_uuid, sid, variant, represents_word_def, has_multiple_objects, is_offensive, looks_like_aircraft_carrier, looks_like_british_flag, analyzed_at)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                       (word_uuid, sid, variant, represents_word_def, has_multiple_objects, is_offensive, looks_like_aircraft_carrier, looks_like_british_flag, shows_city_street, analyzed_at)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
                        ON CONFLICT (word_uuid, sid, variant) 
                        DO UPDATE SET 
                            represents_word_def = COALESCE(%s, moderation_results.represents_word_def),
@@ -1080,6 +1090,7 @@ class PostgresDictionary:
                            is_offensive = COALESCE(%s, moderation_results.is_offensive),
                            looks_like_aircraft_carrier = COALESCE(%s, moderation_results.looks_like_aircraft_carrier),
                            looks_like_british_flag = COALESCE(%s, moderation_results.looks_like_british_flag),
+                           shows_city_street = COALESCE(%s, moderation_results.shows_city_street),
                            analyzed_at = NOW()""",
                     (
                         word_uuid,
@@ -1090,11 +1101,13 @@ class PostgresDictionary:
                         offensive,
                         aircraft_carrier,
                         british_flag,
+                        city_street,
                         represents,
                         multiple,
                         offensive,
                         aircraft_carrier,
                         british_flag,
+                        city_street,
                     ),
                 )
                 conn.commit()
@@ -1174,6 +1187,7 @@ class PostgresDictionary:
                    mr.is_offensive,
                    mr.looks_like_aircraft_carrier,
                    mr.looks_like_british_flag,
+                   mr.shows_city_street,
                    mr.image_score,
                    mr.analyzed_at,
                    w.word,
@@ -1208,6 +1222,7 @@ class PostgresDictionary:
                     "is_offensive": row["is_offensive"],
                     "looks_like_aircraft_carrier": row["looks_like_aircraft_carrier"],
                     "looks_like_british_flag": row["looks_like_british_flag"],
+                    "shows_city_street": row["shows_city_street"],
                     "image_score": row["image_score"],
                     "analyzed_at": (
                         row["analyzed_at"].isoformat() if row["analyzed_at"] else None
