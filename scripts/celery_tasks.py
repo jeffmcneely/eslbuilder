@@ -86,6 +86,8 @@ app.conf.update(
         "visibility_timeout": 3600,
         "queue_arguments": {"x-max-priority": 5},
     },
+    # Include automod tasks so they're registered with the worker
+    include=["scripts.automod"],
 )
 
 
@@ -2289,7 +2291,7 @@ def create_bundle_task(self, chord_results=None, package_dir=None) -> Dict:
             f"Unexpected chord_results type: {type(chord_results)}, value: {chord_results}"
         )
         # Try to treat chord_results as package_dir if it's a string-like value
-        if hasattr(chord_results, '__str__'):
+        if hasattr(chord_results, "__str__"):
             package_dir = str(chord_results)
             chord_results = None
 

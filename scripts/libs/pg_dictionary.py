@@ -271,26 +271,87 @@ class PostgresDictionary:
                     self.logger.debug(
                         f"[PostgresDictionary] Creating connection pool (min={self.pool_min}, max={self.pool_max})..."
                     )
+                    # Add keepalive settings to prevent connection timeout issues
+                    # These settings help detect dead connections earlier
+                    connection_params = {
+                        "dsn": self.connection_string,
+                        "keepalives": 1,
+                        "keepalives_idle": 30,  # Start keepalives after 30s idle
+                        "keepalives_interval": 10,  # Send keepalive every 10s
+                        "keepalives_count": 5,  # Give up after 5 failed keepalives
+                        "connect_timeout": 10,  # 10s connection timeout
+                    }
                     PostgresDictionary._pool = pool.ThreadedConnectionPool(
-                        self.pool_min, self.pool_max, self.connection_string
+                        self.pool_min, self.pool_max, **connection_params
                     )
-                    self.logger.debug(f"[PostgresDictionary] Connection pool created")
+                    self.logger.debug(
+                        f"[PostgresDictionary] Connection pool created with keepalive settings"
+                    )
 
         # Ensure schema exists (runs once per process)
         _ensure_schema_once(self.connection_string, self.logger)
         self.logger.debug(f"[PostgresDictionary] Ready")
 
     def _get_connection(self):
-        """Get a connection from the pool."""
+        """Get a connection from the pool, ensuring it's alive."""
         if PostgresDictionary._pool is None:
             raise RuntimeError("Connection pool not initialized")
-        return PostgresDictionary._pool.getconn()
 
-    def _put_connection(self, conn):
-        """Return a connection to the pool."""
+        max_retries = 3
+        for attempt in range(max_retries):
+            conn = PostgresDictionary._pool.getconn()
+
+            # Test if connection is alive with a simple query
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT 1")
+                    cursor.fetchone()
+                # Connection is good, return it
+                return conn
+            except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
+                # Connection is dead/stale
+                self.logger.warning(
+                    f"[_get_connection] Stale connection detected (attempt {attempt + 1}/{max_retries}): {e}"
+                )
+
+                # Close the bad connection and remove it from pool
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+                # If this was our last attempt, re-raise
+                if attempt == max_retries - 1:
+                    self.logger.error(
+                        "[_get_connection] Failed to get valid connection after all retries"
+                    )
+                    raise
+
+                # Otherwise continue to next attempt
+                # Pool will create a new connection on next getconn()
+
+        # Should never reach here
+        raise RuntimeError("Failed to get valid connection from pool")
+
+    def _put_connection(self, conn, close_on_error=False):
+        """
+        Return a connection to the pool.
+
+        Args:
+            conn: Connection to return
+            close_on_error: If True, close connection instead of returning to pool (for broken connections)
+        """
         if PostgresDictionary._pool is None:
             raise RuntimeError("Connection pool not initialized")
-        PostgresDictionary._pool.putconn(conn)
+
+        if close_on_error:
+            # Close broken connection instead of returning to pool
+            try:
+                conn.close()
+            except Exception:
+                pass
+        else:
+            PostgresDictionary._pool.putconn(conn)
 
     def begin_immediate(self):
         """Start a transaction - returns a connection to be used for the transaction."""
@@ -315,7 +376,14 @@ class PostgresDictionary:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
                 cursor.execute(query, params or ())
                 return cursor.fetchall()
-        finally:
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
+            self.logger.error(f"[execute_fetchall] Connection error: {e}")
+            self._put_connection(conn, close_on_error=True)
+            raise
+        except Exception:
+            self._put_connection(conn)
+            raise
+        else:
             self._put_connection(conn)
 
     def execute_fetchone(self, query: str, params=None):
@@ -325,7 +393,14 @@ class PostgresDictionary:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
                 cursor.execute(query, params or ())
                 return cursor.fetchone()
-        finally:
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
+            self.logger.error(f"[execute_fetchone] Connection error: {e}")
+            self._put_connection(conn, close_on_error=True)
+            raise
+        except Exception:
+            self._put_connection(conn)
+            raise
+        else:
             self._put_connection(conn)
 
     def execute(self, query: str, params=None):
@@ -335,7 +410,16 @@ class PostgresDictionary:
             with conn.cursor() as cursor:
                 cursor.execute(query, params or ())
                 conn.commit()
-        finally:
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
+            self.logger.error(f"[execute] Connection error: {e}")
+            conn.rollback()
+            self._put_connection(conn, close_on_error=True)
+            raise
+        except Exception:
+            conn.rollback()
+            self._put_connection(conn)
+            raise
+        else:
             self._put_connection(conn)
 
     def add_word(
