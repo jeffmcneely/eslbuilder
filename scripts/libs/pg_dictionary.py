@@ -262,7 +262,7 @@ class PostgresDictionary:
 
         # Get pool size configuration
         self.pool_min = pool_min or int(os.getenv("POSTGRES_POOL_MIN", "2"))
-        self.pool_max = pool_max or int(os.getenv("POSTGRES_POOL_MAX", "20"))
+        self.pool_max = pool_max or int(os.getenv("POSTGRES_POOL_MAX", "50"))
 
         # Initialize connection pool if not already done
         if PostgresDictionary._pool is None:
@@ -299,7 +299,27 @@ class PostgresDictionary:
 
         max_retries = 3
         for attempt in range(max_retries):
-            conn = PostgresDictionary._pool.getconn()
+            try:
+                # Try to get connection with timeout/retry on pool exhaustion
+                conn = PostgresDictionary._pool.getconn()
+            except pool.PoolError as e:
+                # Pool exhausted - wait and retry with exponential backoff
+                wait_time = (attempt + 1) * 0.5  # 0.5s, 1.0s, 1.5s
+                self.logger.warning(
+                    f"[_get_connection] Pool exhausted (attempt {attempt + 1}/{max_retries}), "
+                    f"waiting {wait_time}s... Error: {e}"
+                )
+                if attempt < max_retries - 1:
+                    import time
+
+                    time.sleep(wait_time)
+                    continue
+                else:
+                    self.logger.error(
+                        f"[_get_connection] Pool exhausted after {max_retries} retries. "
+                        f"Pool config: min={self.pool_min}, max={self.pool_max}"
+                    )
+                    raise
 
             # Test if connection is alive with a simple query
             try:

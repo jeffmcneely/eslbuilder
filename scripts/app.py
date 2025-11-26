@@ -1,3 +1,9 @@
+# CRITICAL: eventlet.monkey_patch() MUST be the very first thing imported
+# This fixes "RLock(s) were not greened" errors with Flask-SocketIO + eventlet
+import eventlet
+
+eventlet.monkey_patch()
+
 import os
 import zipfile
 import logging

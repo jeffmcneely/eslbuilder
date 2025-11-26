@@ -82,7 +82,7 @@ spec:
         - name: POSTGRES_POOL_MIN
           value: {{ .Values.env.POSTGRES_POOL_MIN | default "2" | quote }}
         - name: POSTGRES_POOL_MAX
-          value: {{ .Values.env.POSTGRES_POOL_MAX | default "20" | quote }}
+          value: {{ .Values.env.POSTGRES_POOL_MAX | default "50" | quote }}
         - name: LOCAL_LLM_URL
           value: {{ .Values.env.LOCAL_LLM_URL | default "localhost:11434" | quote }}
         - name: DEBUG_TIMING

@@ -8,6 +8,16 @@ This module provides:
 - Redis caching for efficient filesystem scanning
 """
 
+# CRITICAL: eventlet.monkey_patch() must be called first
+# This is a module that will be imported by app.py (which calls monkey_patch)
+# but if run standalone, we need to patch first
+import sys
+
+if __name__ == "__main__":
+    import eventlet
+
+    eventlet.monkey_patch()
+
 import os
 import re
 import time
