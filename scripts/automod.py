@@ -6,17 +6,10 @@ This module provides:
 - Ollama vision API integration with retry logic
 - Flask blueprint for real-time WebSocket dashboard
 - Redis caching for efficient filesystem scanning
+
+IMPORTANT: This module must be imported AFTER eventlet.monkey_patch() has been called.
+The app.py module handles monkey patching before importing this module.
 """
-
-# CRITICAL: eventlet.monkey_patch() must be called first
-# This is a module that will be imported by app.py (which calls monkey_patch)
-# but if run standalone, we need to patch first
-import sys
-
-if __name__ == "__main__":
-    import eventlet
-
-    eventlet.monkey_patch()
 
 import os
 import re
@@ -49,8 +42,11 @@ if not LOCAL_LLM_URL.startswith("http"):
 ALLOWED_EXTS = {".png", ".jpg", ".heic"}
 SAFE_IMAGE_RE = re.compile(r"^image_([0-9a-fA-F\-]+)_(\d+)_(\d+)\.(?:png|jpg|heic)$")
 
-# Flask-SocketIO instance (will be initialized in app.py)
-socketio = SocketIO()
+# Flask-SocketIO instance - initialized by app.py via socketio.init_app()
+# This is just a placeholder instance that gets properly configured later
+socketio = SocketIO(
+    message_queue=None, async_mode="eventlet", logger=False, engineio_logger=False
+)
 
 # Flask blueprint for automod dashboard
 automod_bp = Blueprint("automod", __name__, template_folder="templates")
@@ -75,11 +71,12 @@ def handle_disconnect():
 
 def start_redis_listener():
     """
-    Start Redis pub/sub listener in a background thread.
+    Start Redis pub/sub listener in a background greenthread.
     This forwards messages from Celery workers to WebSocket clients.
+    Uses eventlet.spawn for proper eventlet integration.
     """
     import json
-    import threading
+    import eventlet
 
     def redis_listener():
         redis = get_redis_client()
@@ -105,10 +102,9 @@ def start_redis_listener():
                 except Exception as e:
                     logger.error(f"[redis_listener] Error processing message: {e}")
 
-    # Start listener in background thread
-    thread = threading.Thread(target=redis_listener, daemon=True)
-    thread.start()
-    logger.info("[start_redis_listener] Redis listener thread started")
+    # Start listener in background greenthread (eventlet-compatible)
+    eventlet.spawn(redis_listener)
+    logger.info("[start_redis_listener] Redis listener greenthread started")
 
 
 def get_redis_client():

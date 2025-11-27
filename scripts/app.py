@@ -117,6 +117,8 @@ try:
         engineio_logger=False,  # Disable engine.io logging
         ping_timeout=60,
         ping_interval=25,
+        always_connect=False,  # Don't force reconnection
+        transports=["websocket", "polling"],  # Allow fallback to polling
     )
     app.register_blueprint(automod_bp, url_prefix="/automod")
     print("[APP DEBUG] Automod blueprint registered at /automod with SocketIO")
@@ -2648,7 +2650,15 @@ celery_app = celery
 if __name__ == "__main__":
     if socketio:
         print("[APP DEBUG] Starting Flask app with Socket.IO support...")
-        socketio.run(app, host="0.0.0.0", port=5002, debug=True, use_reloader=False)
+        # use_reloader=False is critical with eventlet to avoid monkey_patch issues
+        socketio.run(
+            app,
+            host="0.0.0.0",
+            port=5002,
+            debug=True,
+            use_reloader=False,
+            log_output=False,  # Reduce verbose websocket logging
+        )
     else:
         print("[APP DEBUG] Starting Flask app without Socket.IO...")
         app.run(host="0.0.0.0", port=5002, debug=True)
