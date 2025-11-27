@@ -174,7 +174,24 @@ def discover_asset_path(filename: str, asset_dir: str) -> Path:
             except ValueError:
                 logger.warning(f"[DISCOVER_ASSET] Path traversal attempt: {filename}")
                 raise ValueError(f"Path outside asset directory: {filename}")
-
+    elif (
+        filename.startswith("word_")
+        or filename.startswith("shortdef_")
+        or filename.startswith("story_")
+    ):
+        audio_subdir_path = Path(asset_dir) / "audio" / filename
+        attempted_paths.append(str(audio_subdir_path))
+        if audio_subdir_path.exists():
+            # Verify path is within asset_dir
+            try:
+                audio_subdir_path.resolve().relative_to(assets_root)
+                logger.debug(
+                    f"[DISCOVER_ASSET] Found in audio/ subdirectory: {filename}"
+                )
+                return audio_subdir_path
+            except ValueError:
+                logger.warning(f"[DISCOVER_ASSET] Path traversal attempt: {filename}")
+                raise ValueError(f"Path outside asset directory: {filename}")
     # Path 2: Check root of asset_dir (legacy structure)
     root_path = Path(asset_dir) / filename
     attempted_paths.append(str(root_path))
