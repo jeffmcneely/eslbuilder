@@ -129,7 +129,7 @@ SAFE_IMAGE_RE = re.compile(r"^image_[0-9a-fA-F\-]+_\d+(?:_\d+)?\.(?:png|jpg|heic
 ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".ogg", ".aac"}
 SAFE_WORD_AUDIO_RE = re.compile(r"^word_[0-9a-fA-F\-]+_0\.(?:mp3|wav|m4a|ogg|aac)$")
 SAFE_DEF_AUDIO_RE = re.compile(
-    r"^shortdef_[0-9a-fA-F\-]+_\d+\.(?:mp3|wav|m4a|ogg|aac)$"
+    r"^shortdef_[0-9a-fA-F\-]+_\d+_\d+\.(?:mp3|wav|m4a|ogg|aac)$"
 )
 SAFE_STORY_AUDIO_RE = re.compile(r"^story_[0-9a-fA-F\-]+_\d+\.(?:mp3|wav|m4a|ogg|aac)$")
 
