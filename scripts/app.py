@@ -277,16 +277,24 @@ def build_tests_add_answer():
         return jsonify(success=False, error="Missing question_id or word.")
     try:
         # Look up the word UUID from the dictionary
-        from libs.sqlite_dictionary import SQLiteDictionary
+        # Use PostgreSQL if available, otherwise fallback to SQLite
+        if POSTGRES_CONN:
+            from libs.pg_dictionary import PostgresDictionary
 
-        with SQLiteDictionary(DICT_PATH) as dict_db:
-            word_uuids = dict_db.get_uuids(word)
-            if not word_uuids:
-                return jsonify(
-                    success=False, error=f"Word '{word}' not found in dictionary."
-                )
-            # Use the first UUID if multiple entries exist for the same word
-            word_uuid = word_uuids[0]
+            with PostgresDictionary() as dict_db:
+                word_uuids = dict_db.get_uuids(word)
+        else:
+            from libs.sqlite_dictionary import SQLiteDictionary
+
+            with SQLiteDictionary(DICT_PATH) as dict_db:
+                word_uuids = dict_db.get_uuids(word)
+
+        if not word_uuids:
+            return jsonify(
+                success=False, error=f"Word '{word}' not found in dictionary."
+            )
+        # Use the first UUID if multiple entries exist for the same word
+        word_uuid = word_uuids[0]
 
         # Insert answer with word UUID
         with PostgresTestDatabase() as testdb:
@@ -312,9 +320,17 @@ def view_tests():
 def view_tests_get_data():
     try:
         # Import dictionary to look up words
-        from libs.sqlite_dictionary import SQLiteDictionary
+        # Use PostgreSQL if available, otherwise fallback to SQLite
+        if POSTGRES_CONN:
+            from libs.pg_dictionary import PostgresDictionary
 
-        with SQLiteDictionary(DICT_PATH) as dict_db:
+            dict_db_class = PostgresDictionary
+        else:
+            from libs.sqlite_dictionary import SQLiteDictionary
+
+            dict_db_class = SQLiteDictionary
+
+        with dict_db_class() as dict_db:
             with PostgresTestDatabase() as testdb:
                 tests = testdb.get_all_tests()
                 result = []
