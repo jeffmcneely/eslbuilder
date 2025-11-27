@@ -883,6 +883,19 @@ def generate_all_assets(
                     # Check definition image
                     def_image_file = f"image_{uuid}_{defn.id}_{variant_i}.png"
                     if def_image_file not in existing_files and generate_images:
+                        if len(strip_tags_smart(defn.definition)) < 10:
+                            logger.debug(
+                                f"Skipping definition image (too short): {def_image_file} {defn.definition}"
+                            )
+                            def_results["image_tasks"].append(
+                                {
+                                    "i": 0,
+                                    "status": "skipped",
+                                    "reason": "definition_too_short",
+                                }
+                            )
+                            tasks_skipped += 1
+                            continue
                         logger.debug(
                             f"Queuing definition image task: {def_image_file} {defn.definition}"
                         )
