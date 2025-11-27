@@ -400,40 +400,37 @@ class PostgresDictionary:
     def execute_fetchall(self, query: str, params=None):
         """Execute a query and return all results."""
         conn = self._get_connection()
+        close_on_error = False
         try:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
                 cursor.execute(query, params or ())
                 return cursor.fetchall()
         except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
             self.logger.error(f"[execute_fetchall] Connection error: {e}")
-            self._put_connection(conn, close_on_error=True)
+            close_on_error = True
             raise
-        except Exception:
-            self._put_connection(conn)
-            raise
-        else:
-            self._put_connection(conn)
+        finally:
+            self._put_connection(conn, close_on_error=close_on_error)
 
     def execute_fetchone(self, query: str, params=None):
         """Execute a query and return one result."""
         conn = self._get_connection()
+        close_on_error = False
         try:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
                 cursor.execute(query, params or ())
                 return cursor.fetchone()
         except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
             self.logger.error(f"[execute_fetchone] Connection error: {e}")
-            self._put_connection(conn, close_on_error=True)
+            close_on_error = True
             raise
-        except Exception:
-            self._put_connection(conn)
-            raise
-        else:
-            self._put_connection(conn)
+        finally:
+            self._put_connection(conn, close_on_error=close_on_error)
 
     def execute(self, query: str, params=None):
         """Execute a query without returning results."""
         conn = self._get_connection()
+        close_on_error = False
         try:
             with conn.cursor() as cursor:
                 cursor.execute(query, params or ())
@@ -441,14 +438,13 @@ class PostgresDictionary:
         except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
             self.logger.error(f"[execute] Connection error: {e}")
             conn.rollback()
-            self._put_connection(conn, close_on_error=True)
+            close_on_error = True
             raise
         except Exception:
             conn.rollback()
-            self._put_connection(conn)
             raise
-        else:
-            self._put_connection(conn)
+        finally:
+            self._put_connection(conn, close_on_error=close_on_error)
 
     def add_word(
         self,
