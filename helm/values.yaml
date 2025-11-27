@@ -80,7 +80,7 @@ redis:
 
 celery:
   replicaCount: 1
-  concurrency: 4
+  concurrency: 2
   command: ["celery", "-A", "scripts.celery_tasks.celery_app", "worker", "--loglevel=info"]
 
 pvc:
