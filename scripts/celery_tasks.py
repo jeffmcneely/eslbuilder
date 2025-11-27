@@ -14,6 +14,8 @@ from datetime import datetime
 import json
 import re
 
+from scripts.libs.openai_helpers import strip_tags_smart
+
 # Add scripts directory to path so we can import libs
 script_dir = Path(__file__).parent
 if str(script_dir) not in sys.path:
@@ -829,6 +831,19 @@ def generate_all_assets(
                 # Check definition audio - 1 variant only
                 def_audio_file = f"shortdef_{uuid}_{defn.id}_0.aac"
                 if def_audio_file not in existing_files and generate_audio:
+                    if len(strip_tags_smart(defn.definition)) < 10:
+                        logger.debug(
+                            f"Skipping definition audio (too short): {def_audio_file} {defn.definition}"
+                        )
+                        def_results["audio_tasks"].append(
+                            {
+                                "i": 0,
+                                "status": "skipped",
+                                "reason": "definition_too_short",
+                            }
+                        )
+                        tasks_skipped += 1
+                        continue
                     logger.debug(
                         f"Queuing definition audio task: {def_audio_file} {defn.definition}"
                     )
