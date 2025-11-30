@@ -128,7 +128,6 @@ print(task.id)
 ```python
 from celery_tasks import generate_all_assets
 task = generate_all_assets.delay(
-    db_path='Dictionary.sqlite',
     output_dir='assets_hires',
     generate_audio=True,
     generate_images=True,

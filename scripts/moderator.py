@@ -702,7 +702,7 @@ def collect_rows_with_images(
 
                 mod_rows = db.execute_fetchall(
                     f"""SELECT word_uuid, sid, variant, represents_word_def, has_multiple_objects, 
-                               is_offensive, looks_like_aircraft_carrier, looks_like_british_flag, image_score, analyzed_at
+                               is_offensive, looks_like_aircraft_carrier, looks_like_british_flag, shows_city_street, image_score, analyzed_at
                         FROM moderation_results 
                         WHERE (word_uuid, sid, variant) IN ({placeholders})""",
                     query_params,
@@ -719,6 +719,7 @@ def collect_rows_with_images(
                             "looks_like_aircraft_carrier"
                         ],
                         "looks_like_british_flag": mod_row["looks_like_british_flag"],
+                        "shows_city_street": mod_row["shows_city_street"],
                         "image_score": mod_row["image_score"],
                         "analyzed_at": (
                             mod_row["analyzed_at"].isoformat()
