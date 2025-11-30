@@ -919,13 +919,12 @@ def delete_conceptual_images_endpoint():
         from scripts.celery_tasks import delete_conceptual_images
 
         # Get paths from config/env
-        db_path = current_app.config.get("DATABASE_PATH") or os.getenv("DATABASE_PATH")
         asset_dir = current_app.config.get("ASSET_DIRECTORY") or os.getenv(
             "ASSET_DIRECTORY", "assets_hires"
         )
 
         # Queue the task
-        task = delete_conceptual_images.delay(db_path, asset_dir)
+        task = delete_conceptual_images.delay(asset_dir)
 
         return jsonify(
             {"ok": True, "task_id": task.id, "message": "Deletion task queued"}

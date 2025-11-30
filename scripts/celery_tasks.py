@@ -102,7 +102,6 @@ def fetch_and_process_word(
     word: str,
     function_label: str,
     level: str,
-    db_path: str,
     api_key: str,
     usage_file: Optional[str] = None,
 ) -> Dict:
@@ -111,7 +110,6 @@ def fetch_and_process_word(
 
     Args:
         word: Word to fetch
-        db_path: Path to SQLite database
         api_key: Dictionary API key
         usage_file: API usage tracking file (defaults to STORAGE_DIRECTORY/api_usage.txt)
 
@@ -119,14 +117,6 @@ def fetch_and_process_word(
         Dict with processing results
     """
     logger.info(f"Fetching word: {word}")
-    logger.info(f"[CELERY DEBUG] Received db_path: {db_path}")
-    try:
-        is_abs = os.path.isabs(db_path) if db_path is not None else False
-    except Exception:
-        is_abs = False
-    logger.info(
-        f"[CELERY DEBUG] db_path is absolute: {is_abs} (db_path set: {db_path is not None})"
-    )
     logger.info(
         f"[CELERY DEBUG] STORAGE_DIRECTORY env: {os.getenv('STORAGE_DIRECTORY', 'NOT SET')}"
     )
@@ -144,9 +134,7 @@ def fetch_and_process_word(
     results = []
     for entry in data:
         if isinstance(entry, dict):
-            success, message = process_api_entry(
-                entry, function_label, level, db_path, word
-            )
+            success, message = process_api_entry(entry, function_label, level, word)
             results.append({"success": success, "message": message})
             logger.info(f"Entry result: {message}")
 
@@ -164,14 +152,13 @@ def fetch_and_process_word(
 
 @app.task(base=LoggingTask, bind=True)
 def process_wordlist(
-    self, wordlist: List[str], db_path: str, api_key: str, level: str = "A1"
+    self, wordlist: List[str], api_key: str, level: str = "A1"
 ) -> Dict:
     """
     Process a list of words.
 
     Args:
         wordlist: List of words to process
-        db_path: Path to SQLite database
         api_key: Dictionary API key
 
     Returns:
@@ -207,7 +194,7 @@ def process_wordlist(
                 case _:
                     fun_label = function_label_abbreviation
             logger.info(f"Progress: {i+1}/{len(wordlist)} - {word}")
-            result = fetch_and_process_word(word, fun_label, level, db_path, api_key)
+            result = fetch_and_process_word(word, fun_label, level, api_key)
             results.append(result)
 
             # Update task progress
@@ -216,7 +203,7 @@ def process_wordlist(
                 meta={"current": i + 1, "total": len(wordlist), "word": word},
             )
 
-    total_count = get_word_count(db_path)
+    total_count = get_word_count()
 
     return {
         "status": "success",
@@ -227,13 +214,12 @@ def process_wordlist(
 
 
 @app.task(base=LoggingTask, bind=True)
-def mark_all_words_unknown(self, db_path: str) -> Dict:
+def mark_all_words_unknown(self) -> Dict:
     """
     Mark all words in the database as level='z1'.
     This is a migration task to reset corrupt level data.
 
     Args:
-        db_path: Path to database (None for PostgreSQL)
 
     Returns:
         Dict with update results
@@ -241,7 +227,7 @@ def mark_all_words_unknown(self, db_path: str) -> Dict:
     logger.info("Marking all words as level='z1'")
 
     try:
-        db = PostgresDictionary(db_path)
+        db = PostgresDictionary()
 
         # Get count before update
         word_count = db.get_word_count()
@@ -274,16 +260,13 @@ def mark_all_words_unknown(self, db_path: str) -> Dict:
 
 
 @app.task(base=LoggingTask, bind=True)
-def update_word_levels_from_list(
-    self, wordlist: List[str], db_path: str, level: str
-) -> Dict:
+def update_word_levels_from_list(self, wordlist: List[str], level: str) -> Dict:
     """
     Update CEFR levels for existing words based on a wordlist.
     Uses the same regex and parsing logic as process_wordlist.
 
     Args:
         wordlist: List of word lines (e.g., "apple n." or "run v.")
-        db_path: Path to database (None for PostgreSQL)
         level: CEFR level to assign (a1, a2, b1, b2, c1, c2)
 
     Returns:
@@ -314,7 +297,7 @@ def update_word_levels_from_list(
                 return abbr
 
     try:
-        db = PostgresDictionary(db_path)
+        db = PostgresDictionary()
 
         updated_count = 0
         not_found_count = 0
@@ -570,7 +553,6 @@ def generate_definition_image_task(
 def generate_story_audio_task(
     self,
     story_uuid: str,
-    db_path: str,
     output_dir: str,
     audio_model: str = "comfy-tts",
     audio_voice: str = "alloy",
@@ -581,7 +563,7 @@ def generate_story_audio_task(
     from libs import asset_ops
 
     result = asset_ops.generate_story_audio(
-        story_uuid, db_path, output_dir, audio_model, audio_voice
+        story_uuid, output_dir, audio_model, audio_voice
     )
 
     logger.info(
@@ -702,7 +684,6 @@ def delete_story_assets_task(self, story_uuid: str) -> Dict:
 @app.task(base=LoggingTask, bind=True)
 def generate_all_assets(
     self,
-    db_path: str,
     output_dir: str,
     generate_audio: bool = True,
     generate_images: bool = True,
@@ -726,7 +707,7 @@ def generate_all_assets(
     logger.info("Starting asset generation for all words")
     logger.info(f"Generate audio: {generate_audio}, Generate images: {generate_images}")
 
-    db = PostgresDictionary(db_path)
+    db = PostgresDictionary()
     words = db.get_all_words()
 
     # Apply limit if specified
@@ -991,7 +972,6 @@ def generate_all_assets(
                     story_task = generate_story_audio_task.apply_async(
                         args=(
                             story.uuid,
-                            db_path,
                             os.path.join(output_dir, "audio"),
                             audio_model,
                             audio_voice,
@@ -1041,9 +1021,7 @@ def generate_all_assets(
 
 
 @app.task(base=LoggingTask, bind=True)
-def package_asset_group(
-    self, letter: str, asset_dir: str, package_dir: str, db_path: str
-) -> Dict:
+def package_asset_group(self, letter: str, asset_dir: str, package_dir: str) -> Dict:
     """
     Package all assets for a specific letter group (a-f, 0-9).
     Finds hires files matching the letter pattern, encodes them, and packages them.
@@ -1053,7 +1031,6 @@ def package_asset_group(
         letter: Single character (a-f, 0-9) to filter files by UUID first letter
         asset_dir: Directory containing hires assets (expects audio/ and image/ subdirs)
         package_dir: Directory for output package files
-        db_path: Path to database (passed to encoding functions)
 
     Returns:
         Dict with packaging results
@@ -1202,7 +1179,6 @@ def package_asset_group(
                     input_file=filepath,
                     output_dir=temp_output_dir,
                     package_dir=package_dir,
-                    db_path=db_path,
                     uuid=uuid,
                     assetgroup=assetgroup,
                     defn_id=defn_id,
@@ -1241,7 +1217,6 @@ def package_asset_group(
                     input_file=filepath,
                     output_dir=temp_output_dir,
                     package_dir=package_dir,
-                    db_path=db_path,
                     uuid=uuid,
                     assetgroup=assetgroup,
                     defn_id=defn_id,
@@ -1298,7 +1273,6 @@ def encode_and_package_audio(
     input_file: str,
     output_dir: str,
     package_dir: str,
-    db_path: str,
     uuid: str,
     assetgroup: str,
     defn_id: int,
@@ -1397,7 +1371,6 @@ def encode_and_package_image(
     input_file: str,
     output_dir: str,
     package_dir: str,
-    db_path: str,
     uuid: str,
     assetgroup: str,
     defn_id: int,
@@ -1571,13 +1544,12 @@ def relocate_files(self, asset_dir: str) -> Dict:
 
 
 @app.task(base=LoggingTask, bind=True)
-def delete_conceptual_images(self, db_path: str, asset_dir: str) -> Dict:
+def delete_conceptual_images(self, asset_dir: str) -> Dict:
     """
     Delete image assets where functional_label is NOT 'noun' or 'verb'.
     These are conceptual images (for adjectives, adverbs, etc.) that shouldn't have visual representations.
 
     Args:
-        db_path: Path to database
         asset_dir: Directory containing image assets
 
     Returns:
@@ -1630,7 +1602,7 @@ def delete_conceptual_images(self, db_path: str, asset_dir: str) -> Dict:
             logger.warning(f"Redis not available for cache invalidation: {e}")
             redis_client = None
 
-        db = PostgresDictionary(db_path)
+        db = PostgresDictionary()
 
         # Get all definitions with words, filtering for non-noun/verb
         all_definitions = db.get_all_definitions_with_words()
@@ -2590,7 +2562,7 @@ def collect_definitions_with_images_task(
 
                 mod_rows = db.execute_fetchall(
                     f"""SELECT word_uuid, sid, variant, represents_word_def, has_multiple_objects, 
-                               is_offensive, looks_like_aircraft_carrier, looks_like_british_flag, image_score, analyzed_at
+                               is_offensive, looks_like_aircraft_carrier, looks_like_british_flag, shows_city_street, image_score, analyzed_at
                         FROM moderation_results 
                         WHERE (word_uuid, sid, variant) IN ({placeholders})""",
                     query_params,
@@ -2607,6 +2579,7 @@ def collect_definitions_with_images_task(
                             "looks_like_aircraft_carrier"
                         ],
                         "looks_like_british_flag": mod_row["looks_like_british_flag"],
+                        "shows_city_street": mod_row["shows_city_street"],
                         "image_score": mod_row["image_score"],
                         "analyzed_at": (
                             mod_row["analyzed_at"].isoformat()

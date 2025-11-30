@@ -1042,6 +1042,14 @@ class SQLiteDictionary:
             print(f"[delete_story_paragraphs] Exception: {e}")
             return 0
 
+    def __enter__(self):
+        """Context manager entry."""
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """Context manager exit."""
+        self.close()
+
     def close(self):
         try:
             if self.connection:

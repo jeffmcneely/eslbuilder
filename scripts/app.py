@@ -730,13 +730,10 @@ def build_dictionary():
             flash("DICTIONARY_API_KEY not set in environment", "error")
             return redirect(url_for("build_dictionary"))
 
-        # Use default database (PostgreSQL or SQLite based on config)
-        db_path = None  # Let Dictionary class decide based on environment
-
         # Enqueue task using send_task with full task name
         task = celery.send_task(
             "scripts.celery_tasks.process_wordlist",
-            args=[words, db_path, api_key, level],
+            args=[words, api_key, level],
         )
         level_msg = f" (level: {level.upper()})" if level != "none" else ""
         flash(
@@ -895,13 +892,10 @@ def build_dictionary_single():
         flash("DICTIONARY_API_KEY not set in environment", "error")
         return redirect(url_for("build_dictionary"))
 
-    # Use default database (PostgreSQL or SQLite based on config)
-    db_path = None  # Let Dictionary class decide based on environment
-
     # Enqueue task for single word using send_task with full task name
     task = celery.send_task(
         "scripts.celery_tasks.fetch_and_process_word",
-        args=[word, function_label, level, db_path, api_key],
+        args=[word, function_label, level, api_key],
     )
     flash(f"Fetching word '{word}' (task id: {task.id})", "info")
     return redirect(url_for("task_status", task_id=task.id))
@@ -948,14 +942,10 @@ def build_assets():
         # Parse dry_run checkbox
         dry_run = request.form.get("dry_run") == "1"
 
-        # Use default database (PostgreSQL or SQLite based on config)
-        db_path = None  # Let Dictionary class decide based on environment
-
         # Enqueue task using send_task with full task name
         task = celery.send_task(
             "scripts.celery_tasks.generate_all_assets",
             kwargs={
-                "db_path": db_path,
                 "output_dir": output_dir,
                 "generate_audio": generate_audio,
                 "generate_images": generate_images,
@@ -1005,16 +995,7 @@ def build_package():
         asset_dir = request.form.get("asset_dir", ASSET_DIR)
         package_dir = request.form.get("packagedir", PACKAGE_DIR)
 
-        # For packaging, always use SQLite (production format)
-        # If using PostgreSQL for development, convert first
-        if POSTGRES_CONN:
-            # When using PostgreSQL as the authoritative source, packaging
-            # should convert Postgres -> SQLite into the shared storage
-            # directory so packaging writes to that SQLite file.
-            db_path = os.path.join(STORAGE_DIRECTORY, "Dictionary.sqlite")
-            # Note: Conversion would happen in the celery task
-        else:
-            db_path = DICT_PATH
+        db_path = os.path.join(STORAGE_DIRECTORY, "Dictionary.sqlite")
 
         # Enqueue task using send_task with full task name
         task = celery.send_task(
@@ -1036,10 +1017,7 @@ def build_package_db_only():
 
     try:
         # For DB-only export, we just need to determine output path
-        if POSTGRES_CONN:
-            db_path = os.path.join(STORAGE_DIRECTORY, "Dictionary.sqlite")
-        else:
-            db_path = DICT_PATH
+        db_path = os.path.join(STORAGE_DIRECTORY, "Dictionary.sqlite")
 
         # The output_dir parameter is actually ignored by export_database_tables
         # It writes to STORAGE_DIRECTORY/assets/db.sqlite
@@ -2592,12 +2570,9 @@ def migration_mark_unknown():
     """Mark all words as level='z1'."""
     try:
         # Use default database (PostgreSQL or SQLite based on config)
-        db_path = None  # Let Dictionary class decide based on environment
 
         # Enqueue task
-        task = celery.send_task(
-            "scripts.celery_tasks.mark_all_words_unknown", args=[db_path]
-        )
+        task = celery.send_task("scripts.celery_tasks.mark_all_words_unknown")
 
         return jsonify(
             {
@@ -2639,7 +2614,7 @@ def migration_update_levels():
         # Enqueue task
         task = celery.send_task(
             "scripts.celery_tasks.update_word_levels_from_list",
-            args=[words, db_path, level],
+            args=[words, level],
         )
 
         return jsonify(

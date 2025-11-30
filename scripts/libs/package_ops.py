@@ -375,45 +375,6 @@ def add_file_to_package(
             return None
 
 
-def store_asset_metadata(
-    db_path: str, uuid: str, assetgroup: str, sid: int, package_id: str, filename: str
-) -> Dict[str, str]:
-    """
-    Store asset metadata in database.
-
-    Args:
-        db_path: Path to SQLite database
-        uuid: Word UUID
-        assetgroup: Asset group ('word', 'shortdef', 'image')
-        sid: Sense ID
-        package_id: Package ID
-        filename: Filename in package
-
-    Returns:
-        Dict with 'status' key
-    """
-    try:
-        # If db_path points to a SQLite file, always use SQLiteDictionary so
-        # packaging writes to the intended SQLite output.
-        if db_path and str(db_path).lower().endswith(".sqlite"):
-            from libs.sqlite_dictionary import SQLiteDictionary
-
-            db = SQLiteDictionary(db_path)
-        else:
-            from libs.pg_dictionary import PostgresDictionary
-
-            db = PostgresDictionary(db_path)
-        db.add_asset(uuid, assetgroup, sid, package_id, filename)
-        db.close()
-        logger.info(
-            f"Stored asset metadata: {uuid}/{assetgroup}/{sid} -> {package_id}/{filename}"
-        )
-        return {"status": "success"}
-    except Exception as e:
-        logger.error(f"Error storing asset metadata: {e}")
-        return {"status": "error", "error": str(e)}
-
-
 def clean_packages(package_dir: str) -> Dict[str, any]:
     """
     Delete all existing package files.

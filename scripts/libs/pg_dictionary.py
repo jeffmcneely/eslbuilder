@@ -1233,6 +1233,15 @@ class PostgresDictionary:
         row = self.execute_fetchone("SELECT COUNT(*) as count FROM moderation_results")
         return row["count"] if row else 0
 
+    def __enter__(self):
+        """Context manager entry."""
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """Context manager exit."""
+        # No-op for pooled connections
+        pass
+
     def close(self):
         """
         No-op for pooled connections. Connection pool persists for process lifetime.
