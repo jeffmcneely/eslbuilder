@@ -28,7 +28,7 @@
           <option value="c2">c2</option>
         </select>
       </div>
-      <button type="button" id="add-question" class="btn btn-primary">Add Question</button>
+      <button type="button" id="save-question" class="btn btn-primary">Save Question & Answers</button>
     </div>
   </form>
   <div id="question-status" class="mb-4"></div>
@@ -62,6 +62,7 @@
 <script>
 let currentQuestionId = null;
 let currentQuestionLevel = 'a1';
+let selectedAnswers = { correct: [], incorrect: [] };
 
 
 function loadTestNames() {
@@ -80,19 +81,60 @@ function loadTestNames() {
 
 $(function() {
   loadTestNames();
+  
+  // Update currentQuestionLevel when level changes
+  $('#level-select').change(function() {
+    currentQuestionLevel = $(this).val();
+    // Clear loaded words when level changes
+    $('#correct-answers-cloud, #incorrect-answers-cloud').empty();
+    $('.answer-btn').removeClass('btn-primary').addClass('btn-outline-secondary');
+  });
 
-  $('#add-question').click(function() {
+  $('#save-question').click(function() {
     const prompt = $('#question-prompt').val().trim();
     const testId = $('#test-name').val();
     const level = $('#level-select').val();
     if (!prompt) return alert('Please enter a sentence.');
     if (!testId) return alert('Please select a test.');
+    if (selectedAnswers.correct.length === 0 && selectedAnswers.incorrect.length === 0) {
+      return alert('Please select at least one answer.');
+    }
+    
+    $('#question-status').html('<span class="text-info">Saving question and answers...</span>');
+    
+    // First, save the question
     $.post('/build_tests/add_question', { prompt, test_id: testId, level }, function(data) {
       if (data.success) {
         currentQuestionId = data.question_id;
         currentQuestionLevel = level;
-        $('#question-status').html('<span class="text-success">Question added. Now select answers.</span>');
-        $('#correct-answers-cloud, #incorrect-answers-cloud').empty();
+        
+        // Then save all selected answers
+        let answerPromises = [];
+        selectedAnswers.correct.forEach(word => {
+          answerPromises.push(
+            $.post('/build_tests/add_answer', { question_id: currentQuestionId, word, is_correct: 1 })
+          );
+        });
+        selectedAnswers.incorrect.forEach(word => {
+          answerPromises.push(
+            $.post('/build_tests/add_answer', { question_id: currentQuestionId, word, is_correct: 0 })
+          );
+        });
+        
+        Promise.all(answerPromises).then(results => {
+          const failed = results.filter(r => !r.success);
+          if (failed.length === 0) {
+            $('#question-status').html('<span class="text-success">Question and answers saved successfully!</span>');
+            // Reset form
+            $('#question-prompt').val('');
+            selectedAnswers = { correct: [], incorrect: [] };
+            $('#correct-answers-cloud, #incorrect-answers-cloud').empty();
+            $('.answer-btn').removeClass('btn-primary').addClass('btn-outline-secondary');
+            currentQuestionId = null;
+          } else {
+            $('#question-status').html('<span class="text-warning">Question saved but some answers failed.</span>');
+          }
+        });
       } else {
         $('#question-status').html('<span class="text-danger">' + data.error + '</span>');
       }
@@ -100,7 +142,6 @@ $(function() {
   });
 
   $('.answer-btn').click(function() {
-    if (!currentQuestionId) return alert('Add a question first.');
     const group = $(this).data('group');
     const label = $(this).data('label');
     const count = group === 'correct' ? 100 : 400;
@@ -115,7 +156,9 @@ $(function() {
       if (data.success) {
         let html = '';
         data.words.forEach(word => {
-          html += `<span class="tag-word" data-word="${word}" style="cursor:pointer; margin:2px; display:inline-block;">${word}</span>`;
+          const isSelected = selectedAnswers[group].includes(word);
+          const bgColor = isSelected ? (group === 'correct' ? '#a5d6a7' : '#ef9a9a') : '';
+          html += `<span class="tag-word" data-word="${word}" style="cursor:pointer; margin:2px; display:inline-block; background:${bgColor || '#e0e0e0'};">${word}</span>`;
         });
         $(target).html(html);
       } else {
@@ -125,18 +168,29 @@ $(function() {
   });
 
   $(document).on('click', '.tag-cloud .tag-word', function() {
-    if (!currentQuestionId) return alert('Add a question first.');
     const word = $(this).data('word');
     const group = $(this).closest('.tag-cloud').attr('id') === 'correct-answers-cloud' ? 'correct' : 'incorrect';
-    const is_correct = group === 'correct' ? 1 : 0;
     const $el = $(this);
-    $.post('/build_tests/add_answer', { question_id: currentQuestionId, word, is_correct }, function(data) {
-      if (data.success) {
-        $el.css('background', is_correct ? '#a5d6a7' : '#ef9a9a');
-      } else {
-        alert(data.error);
-      }
-    });
+    
+    // Toggle selection
+    const idx = selectedAnswers[group].indexOf(word);
+    if (idx > -1) {
+      // Deselect
+      selectedAnswers[group].splice(idx, 1);
+      $el.css('background', '#e0e0e0');
+    } else {
+      // Select
+      selectedAnswers[group].push(word);
+      $el.css('background', group === 'correct' ? '#a5d6a7' : '#ef9a9a');
+    }
+    
+    // Update status to show count
+    const totalSelected = selectedAnswers.correct.length + selectedAnswers.incorrect.length;
+    if (totalSelected > 0) {
+      $('#question-status').html(`<span class="text-info">Selected ${selectedAnswers.correct.length} correct and ${selectedAnswers.incorrect.length} incorrect answers. Click "Save Question & Answers" when ready.</span>`);
+    } else {
+      $('#question-status').html('');
+    }
   });
 });
 </script>
