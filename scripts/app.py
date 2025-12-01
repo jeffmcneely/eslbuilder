@@ -1019,17 +1019,12 @@ def build_package_db_only():
         # For DB-only export, we just need to determine output path
         db_path = os.path.join(STORAGE_DIRECTORY, "Dictionary.sqlite")
 
-        # The output_dir parameter is actually ignored by export_database_tables
-        # It writes to STORAGE_DIRECTORY/assets/db.sqlite
-        output_dir = ASSET_DIR
-
         # Chain the tasks: export first, then create bundle after completion
         from celery import chain
 
         chain_result = chain(
             celery.signature(
                 "scripts.celery_tasks.export_database_tables",
-                args=[db_path, output_dir],
             ),
             celery.signature(
                 "scripts.celery_tasks.create_bundle_task",
@@ -2627,6 +2622,31 @@ def migration_update_levels():
             }
         )
 
+    except Exception as e:
+        import traceback
+
+        traceback.print_exc()
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/migration/delete_word_audio", methods=["POST"])
+def migration_delete_word_audio():
+    """Delete all word audio files (word_*.aac)."""
+    try:
+        asset_dir = os.getenv("ASSET_DIRECTORY", "/data/honeyspeak/assets_hires")
+
+        # Enqueue Celery task
+        task = celery.send_task(
+            "scripts.celery_tasks.delete_word_audio", args=[asset_dir]
+        )
+
+        return jsonify(
+            {
+                "ok": True,
+                "task_id": task.id,
+                "message": "Task started to delete word audio files",
+            }
+        )
     except Exception as e:
         import traceback
 

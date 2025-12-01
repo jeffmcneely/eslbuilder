@@ -83,6 +83,26 @@
     </div>
     
     <div class="col-md-6">
+      <div class="card mb-3" id="delete-word-audio-card">
+        <div class="card-body">
+          <h5 class="card-title" id="delete-word-audio-title">🔊 Delete Word Audio</h5>
+          <p class="card-text">
+            Remove all word audio files (word_*.aac) from the assets directory.
+            This will free up storage space by deleting word pronunciation audio.
+          </p>
+          <p class="text-warning"><strong>⚠️ This action cannot be undone.</strong></p>
+          <button id="deleteWordAudioBtn" class="btn btn-danger" id="delete-word-audio-button">
+            <span class="spinner-border spinner-border-sm d-none" role="status" id="deleteWordAudioSpinner"></span>
+            Delete Word Audio
+          </button>
+          <div id="deleteWordAudioResult" class="mt-3"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  
+  <div class="row mt-4" id="conceptual-images-row">
+    <div class="col-md-6">
       <div class="card mb-3" id="delete-conceptual-images-card">
         <div class="card-body">
           <h5 class="card-title" id="delete-conceptual-images-title">🗑️ Delete Conceptual Images</h5>
@@ -99,6 +119,8 @@
         </div>
       </div>
     </div>
+  
+    <div class="col-md-6"></div>
   </div>
   
   <div class="row mt-4" id="clean-packages-row">
@@ -294,6 +316,65 @@ $(document).ready(function() {
                 <li>Images moved: ${response.images_moved}</li>
                 <li>Audio moved: ${response.audio_moved}</li>
               </ul>
+            </div>
+          `);
+        } else {
+          $result.html(`
+            <div class="alert alert-danger">
+              <strong>Error:</strong> ${response.error || 'Unknown error'}
+            </div>
+          `);
+        }
+      },
+      error: function(xhr) {
+        $btn.prop('disabled', false);
+        $spinner.addClass('d-none');
+        
+        let errorMsg = 'Request failed';
+        try {
+          const response = JSON.parse(xhr.responseText);
+          errorMsg = response.error || errorMsg;
+        } catch (e) {}
+        
+        $result.html(`
+          <div class="alert alert-danger">
+            <strong>Error:</strong> ${errorMsg}
+          </div>
+        `);
+      }
+    });
+  });
+  
+  // Delete Word Audio handler
+  $('#deleteWordAudioBtn').on('click', function(e) {
+    e.preventDefault();
+    
+    if (!confirm('Delete all word audio files (word_*.aac)?\n\nThis will permanently remove all word pronunciation audio files from the assets directory.\n\n⚠️ This action cannot be undone.\n\nContinue?')) {
+      return;
+    }
+    
+    const $btn = $(this);
+    const $spinner = $('#deleteWordAudioSpinner');
+    const $result = $('#deleteWordAudioResult');
+    
+    // Disable button and show spinner
+    $btn.prop('disabled', true);
+    $spinner.removeClass('d-none');
+    $result.html('');
+    
+    $.ajax({
+      url: '/migration/delete_word_audio',
+      method: 'POST',
+      success: function(response) {
+        $btn.prop('disabled', false);
+        $spinner.addClass('d-none');
+        
+        if (response.ok) {
+          $result.html(`
+            <div class="alert alert-success">
+              <strong>Task Started!</strong><br>
+              Task ID: <code>${response.task_id}</code><br>
+              <small>Check <a href="/celery_status">Celery Status</a> or <a href="/task_status/${response.task_id}">Task Status</a> for progress.</small>
             </div>
           `);
         } else {

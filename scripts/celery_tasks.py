@@ -11,6 +11,8 @@ from typing import Dict, List, Optional
 from celery import Celery, Task
 from celery.utils.log import get_task_logger
 from datetime import datetime
+from scripts.moderator import scan_asset_directory_to_redis, get_cached_assets
+
 import json
 import re
 
@@ -728,7 +730,6 @@ def generate_all_assets(
     # Load existing filenames from Redis cache
     logger.info("Loading existing assets from Redis cache...")
     try:
-        from scripts.moderator import scan_asset_directory_to_redis, get_cached_assets
 
         scan_asset_directory_to_redis(output_dir, False)
         existing_files = get_cached_assets()
@@ -779,7 +780,7 @@ def generate_all_assets(
 
             # Check word audio
             word_audio_file = f"word_{uuid}_0.aac"
-            if word_audio_file not in existing_files and generate_audio:
+            if generate_audio and word_audio_file not in existing_files:
                 logger.debug(f"Queuing word audio task: {word_audio_file} {word.word}")
                 if not dry_run:
                     audio_task = generate_word_audio_task.apply_async(
@@ -802,6 +803,7 @@ def generate_all_assets(
                     }
                 tasks_queued += 1
             else:
+                logger.debug(f"Skipping word audio (exists): {word_audio_file}")
                 word_result["word_audio"] = {"status": "skipped", "reason": "exists"}
                 tasks_skipped += 1
 
@@ -1747,9 +1749,7 @@ def package_all_assets(self, db_path: str, asset_dir: str, package_dir: str) -> 
 
     # Also include database export task
     logger.info("Queuing database export task (PostgreSQL -> SQLite)")
-    export_task = app.signature(
-        "scripts.celery_tasks.export_database_tables", args=(db_path, asset_dir)
-    )
+    export_task = app.signature("scripts.celery_tasks.export_database_tables")
     packaging_tasks.append(export_task)
 
     # Use chord to run all packaging tasks in parallel, then create bundle when all complete
@@ -1880,14 +1880,63 @@ def clean_packages(self, asset_dir: str, package_dir: str) -> Dict:
 
 
 @app.task(base=LoggingTask, bind=True)
+def delete_word_audio(self, asset_dir: str) -> Dict:
+    """
+    Delete all word audio files (word_*.aac) from the asset directory.
+    Uses Redis cache to track deleted files.
+
+    Args:
+        asset_dir: Directory containing audio assets
+
+    Returns:
+        Dict with deletion results
+    """
+    import glob
+    import redis as redis_module
+
+    logger.info(f"Starting deletion of word audio files in {asset_dir}")
+    scan_asset_directory_to_redis(asset_dir, False)
+    all_files = get_cached_assets()
+
+    results = {
+        "files_deleted": 0,
+        "bytes_freed": 0,
+        "errors": [],
+    }
+
+    try:
+        # Find all word_*.aac files in asset_dir and subdirectories
+        for file in all_files:
+            if file.startswith("word_") and file.endswith(".aac"):
+                file_path = Path(asset_dir) / "audio" / file
+                if file_path.exists():
+                    try:
+                        file_size = os.path.getsize(file_path)
+                        os.remove(file_path)
+                        results["files_deleted"] += 1
+                        results["bytes_freed"] += file_size
+                        logger.info(f"Deleted: {file_path} ({file_size} bytes)")
+                    except Exception as e:
+                        error_msg = f"Failed to delete {file_path}: {e}"
+                        logger.error(error_msg)
+                        results["errors"].append(error_msg)
+
+        return {"status": "success"}
+
+    except Exception as e:
+        logger.error(f"Error in delete_word_audio: {e}")
+        import traceback
+
+        logger.error(traceback.format_exc())
+        return {"status": "error", "error": str(e)}
+
+
+@app.task(base=LoggingTask, bind=True)
 def export_database_tables(self, db_path: str, output_dir: str) -> Dict:
     """
     Export PostgreSQL database to three SQLite files: worddb.sqlite, storydb.sqlite, testdb.sqlite.
     Creates databases in a temporary location and moves them to assets_dir after completion.
 
-    Args:
-        db_path: Ignored (kept for compatibility) - reads from PostgreSQL via POSTGRES_CONNECTION env var
-        output_dir: Ignored (kept for compatibility) - writes to STORAGE_DIRECTORY/assets/
 
     Returns:
         Dict with export results
@@ -2422,7 +2471,6 @@ def collect_definitions_with_images_task(
     from libs.sqlite_dictionary import Flags
     from scripts.moderator import (
         get_redis_client,
-        scan_asset_directory_to_redis,
         list_images_for,
         REDIS_ASSETS_KEY,
     )
