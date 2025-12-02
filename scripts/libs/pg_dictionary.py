@@ -84,6 +84,133 @@ POSTGRES_SCHEMA = [
         FOREIGN KEY (word_uuid) REFERENCES words(uuid) ON DELETE CASCADE
     )""",
     """CREATE INDEX IF NOT EXISTS idx_moderation_analyzed ON moderation_results(analyzed_at DESC)""",
+    """CREATE TABLE dict_tts_asr_scores (
+        id                      bigserial PRIMARY KEY,
+
+        -- identifies the dictionary entry / word being read
+        uuid                    text        NOT NULL,
+        sid                     int4        NOT NULL,
+
+        -- raw inputs/outputs
+        reference_text          text        NOT NULL, -- original expected dictionary entry
+        asr_text                text        NOT NULL, -- raw ASR output
+
+        -- normalized forms used for scoring (optional but useful for audit)
+        normalized_reference    text,
+        normalized_asr          text,
+
+        -- word-level metrics
+        num_reference_words     integer     NOT NULL,
+        word_substitutions      integer     NOT NULL,
+        word_insertions         integer     NOT NULL,
+        word_deletions          integer     NOT NULL,
+        wer                     numeric(6,4) NOT NULL, -- e.g. 0.0000–9.9999 (WER = (S+D+I)/N)
+
+        -- character-level metrics
+        num_reference_chars     integer     NOT NULL,
+        char_substitutions      integer     NOT NULL,
+        char_insertions         integer     NOT NULL,
+        char_deletions          integer     NOT NULL,
+        cer                     numeric(6,4) NOT NULL, -- CER = (Sc+Dc+Ic)/Nc
+
+        -- additional signals
+        filler_present          boolean     NOT NULL,  -- true if any unexpected insertion/filler
+        asr_mean_confidence     numeric(6,4),          -- if your ASR exposes word confidences
+
+        -- workflow / review metadata
+        review_required         boolean     NOT NULL DEFAULT true,
+        analyzed_at             timestamptz NOT NULL DEFAULT now(),
+
+        -- free-form extra info (alignment details, per-word data, etc.)
+        extra                   jsonb
+    )""",
+    # convenience indexes for lookup
+    """CREATE INDEX idx_dict_tts_asr_scores_uuid_sid
+        ON dict_tts_asr_scores (uuid, sid)""",
+    """CREATE INDEX idx_dict_tts_asr_scores_review_required
+        ON dict_tts_asr_scores (review_required)""",
+    """CREATE TABLE story_paragraph_scores (
+        id                      bigserial PRIMARY KEY,
+
+        -- identifies which story/entry and which paragraph
+        uuid                    text        NOT NULL,
+        paragraph_id            integer     NOT NULL,
+
+        -- raw texts
+        reference_text          text        NOT NULL,  -- expected paragraph text
+        asr_text                text        NOT NULL,  -- original ASR output (required)
+
+        -- normalized forms (optional but useful for audit/debug)
+        normalized_reference    text,
+        normalized_asr          text,
+
+        -- word-level metrics
+        num_reference_words     integer     NOT NULL,
+        num_asr_words           integer     NOT NULL,
+        word_substitutions      integer     NOT NULL,
+        word_insertions         integer     NOT NULL,
+        word_deletions          integer     NOT NULL,
+        wer                     numeric(6,4) NOT NULL, -- (S + D + I) / N_ref
+
+        -- character-level metrics
+        num_reference_chars     integer     NOT NULL,
+        num_asr_chars           integer     NOT NULL,
+        char_substitutions      integer     NOT NULL,
+        char_insertions         integer     NOT NULL,
+        char_deletions          integer     NOT NULL,
+        cer                     numeric(6,4) NOT NULL, -- char-level error rate
+
+        -- semantic / ML-based metrics (optional but very useful)
+        embedding_similarity    numeric(6,4),          -- cosine similarity [0,1]
+        bertscore_f1            numeric(6,4),          -- if you compute BERTScore
+
+        -- ASR confidence aggregates (if available)
+        asr_mean_confidence     numeric(6,4),
+        asr_min_confidence      numeric(6,4),
+
+        -- review metadata
+        review_required         boolean     NOT NULL DEFAULT true,
+        analyzed_at             timestamptz NOT NULL DEFAULT now(),
+
+        -- free-form JSON for anything else (model versions, detailed diff, etc.)
+        extra                   jsonb
+    )""",
+    """CREATE INDEX idx_story_paragraph_scores_uuid_paragraph
+        ON story_paragraph_scores (uuid, paragraph_id)""",
+    """CREATE INDEX idx_story_paragraph_scores_review_required
+        ON story_paragraph_scores (review_required)""",
+    # -- Timing / alignment table (word-level timestamps and ops)
+    """CREATE TABLE story_word_timing (
+        id                          bigserial PRIMARY KEY,
+
+        -- link back to the scored paragraph
+        story_paragraph_score_id    bigint      NOT NULL
+            REFERENCES story_paragraph_scores(id)
+            ON DELETE CASCADE,
+
+        -- positions in reference and ASR sequences (0- or 1-based; your choice)
+        ref_word_index              integer,           -- index in reference text
+        asr_word_index              integer,           -- index in ASR text
+
+        -- actual token texts (useful for debugging/highlighting)
+        ref_word                    text,              -- reference token (may be NULL on insertion)
+        asr_word                    text,              -- ASR token (may be NULL on deletion)
+
+        -- alignment operation type
+        op_type                     text        NOT NULL
+            CHECK (op_type IN ('match', 'substitution', 'insertion', 'deletion')),
+
+        -- timing information from ASR (relative to start of audio)
+        start_time_sec              numeric(10,4),     -- NULL for deleted ref words
+        end_time_sec                numeric(10,4),
+        asr_confidence              numeric(6,4),      -- per-word confidence if available
+
+        created_at                  timestamptz NOT NULL DEFAULT now()
+    )""",
+    """CREATE INDEX idx_story_word_timing_score_id
+        ON story_word_timing (story_paragraph_score_id)""",
+    """CREATE INDEX idx_story_word_timing_op_type
+        ON story_word_timing (op_type)""",
 ]
 
 # Reuse dataclasses from sqlite_dictionary
