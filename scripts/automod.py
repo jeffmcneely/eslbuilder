@@ -238,6 +238,9 @@ def load_nemo_canary_model():
     TORCH_HOME environment variable (set to /data/honeyspeak/models in Helm deployment).
     Subsequent loads will use the cached model.
 
+    IMPORTANT: Sets OMP_NUM_THREADS=1 to force single-threaded operation, which is
+    required when running inside Celery workers (daemonic processes cannot spawn children).
+
     Returns:
         NeMo ASR model instance
     """
@@ -249,6 +252,15 @@ def load_nemo_canary_model():
     logger.info("[load_nemo_canary_model] Loading NeMo Canary model")
     logger.info(f"[load_nemo_canary_model] TORCH_HOME: {os.getenv('TORCH_HOME')}")
     logger.info(f"[load_nemo_canary_model] HF_HOME: {os.getenv('HF_HOME')}")
+
+    # Force single-threaded operation to avoid "daemonic processes cannot have children" error
+    # This is required when running inside Celery workers
+    os.environ["OMP_NUM_THREADS"] = "1"
+    os.environ["MKL_NUM_THREADS"] = "1"
+    os.environ["NUMEXPR_NUM_THREADS"] = "1"
+    logger.info(
+        "[load_nemo_canary_model] Set threading env vars to 1 for Celery compatibility"
+    )
 
     try:
         from nemo.collections.asr.models import EncDecMultiTaskModel
@@ -314,7 +326,11 @@ def transcribe_audio(audio_path: str, max_retries: int = 3) -> Optional[str]:
 
                 # Load NeMo model and transcribe
                 model = load_nemo_canary_model()
-                transcriptions = model.transcribe([temp_wav])
+                # Force single-process data loading to avoid "daemonic processes cannot have children"
+                # This is required when running inside Celery workers
+                transcriptions = model.transcribe(
+                    [temp_wav], batch_size=1, num_workers=0
+                )
 
                 if transcriptions and len(transcriptions) > 0:
                     transcription = transcriptions[0]
@@ -1135,7 +1151,7 @@ def audio_mod_short(filename: str):
             logger.error(f"[audio_mod_short] Audio file not found: {audio_path}")
             raise FileNotFoundError(f"Audio file not found: {audio_path}")
 
-        asr_text = transcribe_audio(str(audio_path))
+        asr_text = transcribe_audio(str(audio_path), 1)
 
         if asr_text is None:
             logger.error(
