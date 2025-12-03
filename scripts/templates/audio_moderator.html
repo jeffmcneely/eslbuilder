@@ -358,11 +358,11 @@ $(document).ready(function() {
     const filename = $btn.data('filename');
     const uuid = $btn.data('uuid');
     const sid = $btn.data('sid');
-    
+    /*
     if (!confirm(`Delete audio file: ${filename}?\n\nThis action cannot be undone.`)) {
       return;
     }
-    
+    */
     $btn.prop('disabled', true);
     
     $.ajax({
