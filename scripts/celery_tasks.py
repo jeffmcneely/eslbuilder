@@ -95,6 +95,132 @@ app.conf.update(
 )
 
 
+# ===== Model Loading Tasks =====
+
+
+@app.task(base=LoggingTask, bind=True)
+def model_loader(self):
+    """
+    Load NeMo Canary ASR model from HuggingFace on worker startup.
+    Uses PostgreSQL advisory lock for coordination across multiple workers.
+
+    Downloads model to STORAGE_DIRECTORY/models/nemo (~2.5GB) and copies to ~/.cache/nemo/
+    for NeMo to discover.
+    """
+    import shutil
+    import psycopg2
+    from huggingface_hub import snapshot_download
+
+    logger.info("[model_loader] Starting NeMo model loading process")
+
+    # Get configuration
+    storage_dir = os.getenv("STORAGE_DIRECTORY", "/data/honeyspeak")
+    model_repo = os.getenv("LLM_REPO_NEMO", "nvidia/canary-qwen-2.5b")
+    hf_token = os.getenv("HF_TOKEN", None)
+
+    # Clean up repo URL if it includes /tree/main
+    if "/tree/main" in model_repo:
+        model_repo = model_repo.split("/tree/main")[0]
+
+    model_cache_dir = Path(storage_dir) / "models" / "nemo"
+    nemo_cache_dir = Path.home() / ".cache" / "nemo"
+
+    # Get PostgreSQL connection for advisory lock
+    pg_conn_string = os.getenv("POSTGRES_CONNECTION")
+    if not pg_conn_string:
+        logger.error("[model_loader] POSTGRES_CONNECTION not set, cannot acquire lock")
+        return {"status": "error", "error": "POSTGRES_CONNECTION not set"}
+
+    conn = None
+    try:
+        # Connect to PostgreSQL and acquire advisory lock
+        conn = psycopg2.connect(pg_conn_string)
+        cursor = conn.cursor()
+
+        logger.info("[model_loader] Acquiring PostgreSQL advisory lock (999998)")
+        cursor.execute("SELECT pg_advisory_lock(999998)")
+
+        try:
+            # Create model cache directory
+            model_cache_dir.mkdir(parents=True, exist_ok=True)
+            logger.info(
+                f"[model_loader] Created/verified model cache dir: {model_cache_dir}"
+            )
+
+            # Check if model is already downloaded to shared storage
+            model_files = list(model_cache_dir.glob("*.nemo"))
+            if not model_files:
+                logger.info(f"[model_loader] Downloading model from {model_repo}")
+                try:
+                    snapshot_download(
+                        repo_id=model_repo,
+                        token=hf_token,
+                        local_dir=str(model_cache_dir),
+                        local_dir_use_symlinks=False,
+                    )
+                    logger.info(f"[model_loader] Model downloaded to {model_cache_dir}")
+                except Exception as e:
+                    logger.error(f"[model_loader] Failed to download model: {e}")
+                    raise
+            else:
+                logger.info(f"[model_loader] Model already exists in {model_cache_dir}")
+
+            # Check if model is in ~/.cache/nemo/, copy if not
+            nemo_cache_files = (
+                list(nemo_cache_dir.glob("*.nemo")) if nemo_cache_dir.exists() else []
+            )
+            if not nemo_cache_files:
+                logger.info(f"[model_loader] Copying model to {nemo_cache_dir}")
+                nemo_cache_dir.mkdir(parents=True, exist_ok=True)
+
+                # Copy all files from model_cache_dir to nemo_cache_dir
+                for item in model_cache_dir.iterdir():
+                    dest = nemo_cache_dir / item.name
+                    if item.is_file():
+                        shutil.copy2(item, dest)
+                        logger.debug(f"[model_loader] Copied {item.name}")
+                    elif item.is_dir():
+                        if dest.exists():
+                            shutil.rmtree(dest)
+                        shutil.copytree(item, dest)
+                        logger.debug(f"[model_loader] Copied directory {item.name}")
+
+                logger.info(f"[model_loader] Model copied to {nemo_cache_dir}")
+            else:
+                logger.info(f"[model_loader] Model already exists in {nemo_cache_dir}")
+
+            logger.info("[model_loader] Model loading complete")
+            return {
+                "status": "success",
+                "model_cache_dir": str(model_cache_dir),
+                "nemo_cache_dir": str(nemo_cache_dir),
+            }
+
+        finally:
+            # Always release the advisory lock
+            logger.info("[model_loader] Releasing PostgreSQL advisory lock (999998)")
+            cursor.execute("SELECT pg_advisory_unlock(999998)")
+            cursor.close()
+
+    except Exception as e:
+        logger.error(f"[model_loader] Exception: {e}")
+        import traceback
+
+        logger.error(f"[model_loader] Traceback: {traceback.format_exc()}")
+        return {"status": "error", "error": str(e)}
+    finally:
+        if conn:
+            conn.close()
+
+
+@app.on_after_finalize.connect
+def setup_model_loader(sender, **kwargs):
+    """Hook to run model_loader when Celery worker starts."""
+    logger.info("[setup_model_loader] Celery worker finalized")
+    # Disabled: Let NeMo download model on first use instead
+    # model_loader.delay()
+
+
 # ===== Dictionary Tasks =====
 
 
@@ -2684,3 +2810,8 @@ def collect_definitions_with_images_task(
 
 # Expose celery app for CLI
 celery_app = app
+
+# Import automod to register its tasks with Celery
+# This must be after celery_app is created to avoid circular imports
+# The automod module imports 'app' from this module, so we import it after 'app' exists
+import automod  # noqa: F401

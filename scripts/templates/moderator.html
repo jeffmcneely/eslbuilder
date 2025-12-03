@@ -206,9 +206,12 @@
   <div class="container-fluid mt-3" id="moderator-container">
     <h1 id="moderator-title">Moderator</h1>
     
-    <!-- Automoderator Button -->
+    <!-- Automoderator Buttons -->
     <button class="btn btn-primary mb-3" id="start-automoderator-button" data-bs-toggle="modal" data-bs-target="#automodModal">
-      🤖 Start Automoderator
+      🖼️ Start Image Automoderator
+    </button>
+    <button class="btn btn-primary mb-3 ms-2" id="start-audio-automoderator-button" data-bs-toggle="modal" data-bs-target="#audioAutomodModal">
+      🔊 Start Audio Automoderator
     </button>
         <a href="/automod" class="btn btn-primary ms-2" id="automod-dashboard-link" title="View automated moderation dashboard">
           📊 Automod Dashboard
@@ -309,7 +312,7 @@
       <div class="modal-dialog">
         <div class="modal-content">
           <div class="modal-header">
-            <h5 class="modal-title" id="automodModalLabel">🤖 Start Automoderator</h5>
+            <h5 class="modal-title" id="automodModalLabel">🖼️ Start Image Automoderator</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           </div>
           <div class="modal-body">
@@ -330,6 +333,52 @@
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
             <button type="button" class="btn btn-primary" onclick="startAutomod()">Start Moderation</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Audio Automoderator Modal -->
+    <div class="modal fade" id="audioAutomodModal" tabindex="-1" aria-labelledby="audioAutomodModalLabel" aria-hidden="true">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title" id="audioAutomodModalLabel">🔊 Start Audio Automoderator</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <form id="audio-automod-form">
+              <div class="mb-3">
+                <label for="audio-automod-max-audio" class="form-label">Maximum audio files to process</label>
+                <input type="number" class="form-control" id="audio-automod-max-audio" value="0" min="0" placeholder="0">
+                <div class="form-text">0 = no limit (process all unmoderated audio)</div>
+              </div>
+              <div class="mb-3">
+                <label class="form-label">Audio Types</label>
+                <div class="form-check">
+                  <input class="form-check-input" type="checkbox" id="audio-type-word" checked>
+                  <label class="form-check-label" for="audio-type-word">
+                    Word audio (pronunciation)
+                  </label>
+                </div>
+                <div class="form-check">
+                  <input class="form-check-input" type="checkbox" id="audio-type-shortdef" checked>
+                  <label class="form-check-label" for="audio-type-shortdef">
+                    Definition audio (shortdef)
+                  </label>
+                </div>
+                <div class="form-check">
+                  <input class="form-check-input" type="checkbox" id="audio-type-story" disabled>
+                  <label class="form-check-label" for="audio-type-story">
+                    Story audio (not yet implemented)
+                  </label>
+                </div>
+              </div>
+            </form>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+            <button type="button" class="btn btn-primary" onclick="startAudioAutomod()">Start Audio Moderation</button>
           </div>
         </div>
       </div>
@@ -844,6 +893,41 @@
         } catch (error) {
           console.error('Error starting automoderator:', error);
           alert('Error starting automoderator: ' + error.message);
+        }
+      }
+      
+      async function startAudioAutomod() {
+        const maxAudio = parseInt(document.getElementById('audio-automod-max-audio').value) || 0;
+        const includeWord = document.getElementById('audio-type-word').checked;
+        const includeShortdef = document.getElementById('audio-type-shortdef').checked;
+        const includeStory = document.getElementById('audio-type-story').checked;
+        const modal = bootstrap.Modal.getInstance(document.getElementById('audioAutomodModal'));
+        
+        try {
+          const response = await fetch('/moderator/api/automod/audio/start', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ 
+              max_audio: maxAudio,
+              include_word: includeWord,
+              include_shortdef: includeShortdef,
+              include_story: includeStory
+            })
+          });
+          
+          const data = await response.json();
+          
+          if (data.ok || data.task_id) {
+            modal.hide();
+            alert('Audio automoderator started successfully. Task ID: ' + (data.task_id || 'N/A'));
+          } else {
+            alert('Failed to start audio automoderator: ' + (data.error || 'Unknown error'));
+          }
+        } catch (error) {
+          console.error('Error starting audio automoderator:', error);
+          alert('Error starting audio automoderator: ' + error.message);
         }
       }
       

@@ -10,6 +10,7 @@ from flask import (
     Blueprint,
     Flask,
     jsonify,
+    request,
     url_for,
     send_from_directory,
     render_template,
@@ -1027,6 +1028,44 @@ def automod_reset_endpoint():
         )
     except Exception as e:
         logger.error(f"[moderator] Error resetting automoderation: {e}")
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@moderator_bp.route("/api/automod/audio/start", methods=["POST"])
+def automod_audio_start_endpoint():
+    """Start audio automoderator with NeMo Canary ASR."""
+    try:
+        from automod import moderate_all_audio
+
+        # Get options from request body
+        data = request.get_json() or {}
+        max_audio = data.get("max_audio", 0)
+        include_word = data.get("include_word", True)
+        include_shortdef = data.get("include_shortdef", True)
+        include_story = data.get("include_story", False)
+
+        logger.info(
+            f"[moderator] Starting audio automoderator: max_audio={max_audio}, "
+            f"include_word={include_word}, include_shortdef={include_shortdef}, include_story={include_story}"
+        )
+
+        # Spawn the moderate_all_audio task
+        task = moderate_all_audio.delay(
+            max_audio=max_audio,
+            include_word=include_word,
+            include_shortdef=include_shortdef,
+            include_story=include_story,
+        )
+
+        return jsonify(
+            {
+                "ok": True,
+                "task_id": task.id,
+                "message": f"Audio automoderator started with max_audio={max_audio}",
+            }
+        )
+    except Exception as e:
+        logger.error(f"[moderator] Error starting audio automoderator: {e}")
         return jsonify({"ok": False, "error": str(e)}), 500
 
 

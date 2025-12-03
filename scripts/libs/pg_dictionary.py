@@ -84,7 +84,7 @@ POSTGRES_SCHEMA = [
         FOREIGN KEY (word_uuid) REFERENCES words(uuid) ON DELETE CASCADE
     )""",
     """CREATE INDEX IF NOT EXISTS idx_moderation_analyzed ON moderation_results(analyzed_at DESC)""",
-    """CREATE TABLE dict_tts_asr_scores (
+    """CREATE TABLE IF NOT EXISTS dict_tts_asr_scores (
         id                      bigserial PRIMARY KEY,
 
         -- identifies the dictionary entry / word being read
@@ -125,11 +125,11 @@ POSTGRES_SCHEMA = [
         extra                   jsonb
     )""",
     # convenience indexes for lookup
-    """CREATE INDEX idx_dict_tts_asr_scores_uuid_sid
+    """CREATE INDEX IF NOT EXISTS idx_dict_tts_asr_scores_uuid_sid
         ON dict_tts_asr_scores (uuid, sid)""",
-    """CREATE INDEX idx_dict_tts_asr_scores_review_required
+    """CREATE INDEX IF NOT EXISTS idx_dict_tts_asr_scores_review_required
         ON dict_tts_asr_scores (review_required)""",
-    """CREATE TABLE story_paragraph_scores (
+    """CREATE TABLE IF NOT EXISTS story_paragraph_scores (
         id                      bigserial PRIMARY KEY,
 
         -- identifies which story/entry and which paragraph
@@ -175,12 +175,12 @@ POSTGRES_SCHEMA = [
         -- free-form JSON for anything else (model versions, detailed diff, etc.)
         extra                   jsonb
     )""",
-    """CREATE INDEX idx_story_paragraph_scores_uuid_paragraph
+    """CREATE INDEX IF NOT EXISTS idx_story_paragraph_scores_uuid_paragraph
         ON story_paragraph_scores (uuid, paragraph_id)""",
-    """CREATE INDEX idx_story_paragraph_scores_review_required
+    """CREATE INDEX IF NOT EXISTS idx_story_paragraph_scores_review_required
         ON story_paragraph_scores (review_required)""",
     # -- Timing / alignment table (word-level timestamps and ops)
-    """CREATE TABLE story_word_timing (
+    """CREATE TABLE IF NOT EXISTS story_word_timing (
         id                          bigserial PRIMARY KEY,
 
         -- link back to the scored paragraph
@@ -207,9 +207,9 @@ POSTGRES_SCHEMA = [
 
         created_at                  timestamptz NOT NULL DEFAULT now()
     )""",
-    """CREATE INDEX idx_story_word_timing_score_id
+    """CREATE INDEX IF NOT EXISTS idx_story_word_timing_score_id
         ON story_word_timing (story_paragraph_score_id)""",
-    """CREATE INDEX idx_story_word_timing_op_type
+    """CREATE INDEX IF NOT EXISTS idx_story_word_timing_op_type
         ON story_word_timing (op_type)""",
 ]
 
@@ -1264,6 +1264,135 @@ class PostgresDictionary:
                 )
         except Exception as e:
             self.logger.error(f"[delete_moderation_result] Exception: {e}")
+            conn.rollback()
+            raise
+        finally:
+            self._put_connection(conn)
+
+    def upsert_audio_moderation_result(
+        self,
+        uuid: str,
+        sid: int,
+        reference_text: str,
+        asr_text: str,
+        normalized_reference: str,
+        normalized_asr: str,
+        num_reference_words: int,
+        word_substitutions: int,
+        word_insertions: int,
+        word_deletions: int,
+        wer: float,
+        num_reference_chars: int,
+        char_substitutions: int,
+        char_insertions: int,
+        char_deletions: int,
+        cer: float,
+        filler_present: bool,
+        asr_mean_confidence: Optional[float] = None,
+        review_required: bool = True,
+    ):
+        """
+        Insert or update audio moderation result (ASR transcription + Levenshtein metrics).
+        Uses COALESCE to preserve existing non-null values when updating.
+
+        Args:
+            uuid: Word UUID
+            sid: Short definition ID (0 for word audio)
+            reference_text: Expected text (word or definition)
+            asr_text: ASR transcription output
+            normalized_reference: Normalized expected text (lowercase, no punctuation)
+            normalized_asr: Normalized ASR text (lowercase, no punctuation)
+            num_reference_words: Number of words in reference
+            word_substitutions: Word-level substitution count
+            word_insertions: Word-level insertion count
+            word_deletions: Word-level deletion count
+            wer: Word Error Rate (0.0 to 1.0+)
+            num_reference_chars: Number of characters in reference
+            char_substitutions: Character-level substitution count
+            char_insertions: Character-level insertion count
+            char_deletions: Character-level deletion count
+            cer: Character Error Rate (0.0 to 1.0+)
+            filler_present: Whether filler words detected ("um", "uh", etc.)
+            asr_mean_confidence: Optional mean confidence score from ASR model
+            review_required: Whether manual review is needed
+        """
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """INSERT INTO dict_tts_asr_scores 
+                       (uuid, sid, reference_text, asr_text, normalized_reference, normalized_asr, 
+                        num_reference_words, word_substitutions, word_insertions, word_deletions, wer,
+                        num_reference_chars, char_substitutions, char_insertions, char_deletions, cer,
+                        filler_present, asr_mean_confidence, review_required, analyzed_at)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                       ON CONFLICT (uuid, sid) 
+                       DO UPDATE SET 
+                           reference_text = COALESCE(%s, dict_tts_asr_scores.reference_text),
+                           asr_text = COALESCE(%s, dict_tts_asr_scores.asr_text),
+                           normalized_reference = COALESCE(%s, dict_tts_asr_scores.normalized_reference),
+                           normalized_asr = COALESCE(%s, dict_tts_asr_scores.normalized_asr),
+                           num_reference_words = COALESCE(%s, dict_tts_asr_scores.num_reference_words),
+                           word_substitutions = COALESCE(%s, dict_tts_asr_scores.word_substitutions),
+                           word_insertions = COALESCE(%s, dict_tts_asr_scores.word_insertions),
+                           word_deletions = COALESCE(%s, dict_tts_asr_scores.word_deletions),
+                           wer = COALESCE(%s, dict_tts_asr_scores.wer),
+                           num_reference_chars = COALESCE(%s, dict_tts_asr_scores.num_reference_chars),
+                           char_substitutions = COALESCE(%s, dict_tts_asr_scores.char_substitutions),
+                           char_insertions = COALESCE(%s, dict_tts_asr_scores.char_insertions),
+                           char_deletions = COALESCE(%s, dict_tts_asr_scores.char_deletions),
+                           cer = COALESCE(%s, dict_tts_asr_scores.cer),
+                           filler_present = COALESCE(%s, dict_tts_asr_scores.filler_present),
+                           asr_mean_confidence = COALESCE(%s, dict_tts_asr_scores.asr_mean_confidence),
+                           review_required = COALESCE(%s, dict_tts_asr_scores.review_required),
+                           analyzed_at = NOW()""",
+                    (
+                        # INSERT values
+                        uuid,
+                        sid,
+                        reference_text,
+                        asr_text,
+                        normalized_reference,
+                        normalized_asr,
+                        num_reference_words,
+                        word_substitutions,
+                        word_insertions,
+                        word_deletions,
+                        wer,
+                        num_reference_chars,
+                        char_substitutions,
+                        char_insertions,
+                        char_deletions,
+                        cer,
+                        filler_present,
+                        asr_mean_confidence,
+                        review_required,
+                        # UPDATE values (COALESCE)
+                        reference_text,
+                        asr_text,
+                        normalized_reference,
+                        normalized_asr,
+                        num_reference_words,
+                        word_substitutions,
+                        word_insertions,
+                        word_deletions,
+                        wer,
+                        num_reference_chars,
+                        char_substitutions,
+                        char_insertions,
+                        char_deletions,
+                        cer,
+                        filler_present,
+                        asr_mean_confidence,
+                        review_required,
+                    ),
+                )
+                conn.commit()
+                self.logger.debug(
+                    f"[upsert_audio_moderation_result] Upserted result for {uuid}/{sid}: WER={wer:.4f}, CER={cer:.4f}"
+                )
+        except Exception as e:
+            self.logger.error(f"[upsert_audio_moderation_result] Exception: {e}")
             conn.rollback()
             raise
         finally:

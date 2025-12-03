@@ -43,6 +43,9 @@ env:
   DEBUG_TIMING: "0"
   # Celery worker log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
   CELERYD_LOG_LEVEL: "info"
+  # NeMo Canary ASR model configuration (~2.5GB, requires GPU)
+  LLM_REPO_NEMO: "https://huggingface.co/nvidia/canary-qwen-2.5b/tree/main"
+  HF_TOKEN: ""
 
 storage:
   mountPath: "/data"

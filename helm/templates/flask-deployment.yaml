@@ -87,6 +87,10 @@ spec:
           value: {{ .Values.env.LOCAL_LLM_URL | default "localhost:11434" | quote }}
         - name: DEBUG_TIMING
           value: {{ .Values.env.DEBUG_TIMING | default "0" | quote }}
+        - name: LLM_REPO_NEMO
+          value: {{ .Values.env.LLM_REPO_NEMO | default "https://huggingface.co/nvidia/canary-qwen-2.5b/tree/main" | quote }}
+        - name: HF_TOKEN
+          value: {{ .Values.env.HF_TOKEN | default "" | quote }}
         volumeMounts:
         - name: data
           mountPath: {{ .Values.storage.mountPath | default "/data" }}

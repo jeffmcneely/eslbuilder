@@ -37,3 +37,9 @@ simple-websocket>=1.0.0
 # Use eventlet for better Socket.IO compatibility with Gunicorn
 eventlet>=0.33.0
 gunicorn>=21.2.0
+
+editdistance>=0.8.1
+numpy>=2.3.0
+# NeMo ASR for audio moderation (~2.5GB model, requires CUDA/GPU)
+nemo_toolkit[asr]>=2.0.0
+huggingface_hub>=0.20.0

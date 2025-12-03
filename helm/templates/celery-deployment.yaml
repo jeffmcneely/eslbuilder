@@ -74,6 +74,38 @@ spec:
           value: {{ .Values.env.DEBUG_TIMING | default "0" | quote }}
         - name: CELERYD_LOG_LEVEL
           value: {{ .Values.env.CELERYD_LOG_LEVEL | default "info" | quote }}
+        - name: LLM_REPO_NEMO
+          value: {{ .Values.env.LLM_REPO_NEMO | default "nvidia/canary-qwen-2.5b" | quote }}
+        - name: HF_TOKEN
+          value: {{ .Values.env.HF_TOKEN | default "" | quote }}
+        - name: HF_HOME
+          value: {{ .Values.env.STORAGE_DIRECTORY | default "/data/honeyspeak" }}/models
+        - name: TRANSFORMERS_CACHE
+          value: {{ .Values.env.STORAGE_DIRECTORY | default "/data/honeyspeak" }}/models/nemo
+        - name: TORCH_HOME
+          value: {{ .Values.env.STORAGE_DIRECTORY | default "/data/honeyspeak" }}/models
+        - name: NEMO_CACHE_DIR
+          value: {{ .Values.env.STORAGE_DIRECTORY | default "/data/honeyspeak" }}/models/nemo
+        livenessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - "celery -A scripts.celery_tasks.celery_app inspect ping -d celery@$HOSTNAME"
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - "celery -A scripts.celery_tasks.celery_app inspect ping -d celery@$HOSTNAME"
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
         volumeMounts:
         - name: data
           mountPath: {{ .Values.storage.mountPath | default "/data" }}
