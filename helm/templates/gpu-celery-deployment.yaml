@@ -12,6 +12,7 @@ spec:
       labels:
         app: gpu-celery
     spec:
+      # Image pull secrets for private registries
       {{- $ps := .Values.image.pullSecrets }}
       {{- if $ps }}
       imagePullSecrets:
@@ -32,10 +33,14 @@ spec:
       containers:
       - name: gpu-celery
         image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        # GPU Celery worker using threads pool with concurrency 1 for GPU tasks
         command: ["sh", "-c", "celery -A scripts.celery_tasks.celery_app worker --loglevel=$CELERYD_LOG_LEVEL --pool=threads --concurrency=1 --queues=gpu"]
         env:
+        # Python path configuration
         - name: PYTHONPATH
           value: "/app/scripts"
+
+        # Storage configuration
         - name: STORAGE_HOME
           value: {{ .Values.env.STORAGE_HOME | default "/data" | quote }}
         - name: STORAGE_DIRECTORY
@@ -46,12 +51,16 @@ spec:
           value: {{ .Values.env.ASSET_DIRECTORY | default "/data/honeyspeak/assets_hires" | quote }}
         - name: PACKAGE_DIRECTORY
           value: {{ .Values.env.PACKAGE_DIRECTORY | default "/data/honeyspeak/assets" | quote }}
+
+        # Celery messaging configuration
         - name: CELERY_BROKER_URL
           value: {{ .Values.env.CELERY_BROKER_URL | default "amqp://guest:guest@rabbitmq:5672//" | quote }}
         - name: CELERY_RESULT_BACKEND
           value: {{ .Values.env.CELERY_RESULT_BACKEND | default "redis://redis:6379/0" | quote }}
         - name: CELERY_BROKER_TRANSPORT_OPTIONS
           value: '{"queue_arguments": {"x-max-priority": 5}}'
+
+        # API keys for external services
         - name: DICTIONARY_API_KEY
           value: {{ .Values.env.DICTIONARY_API_KEY | default "" | quote }}
         - name: OPENAI_API_KEY
@@ -60,6 +69,8 @@ spec:
           value: {{ .Values.env.COMFYUI_SERVER | default "" | quote }}
         - name: COMFY_OUTPUT_FOLDER
           value: {{ .Values.env.COMFY_OUTPUT_FOLDER | default "" | quote }}
+
+        # Database configuration
         - name: POSTGRES_CONNECTION
           value: {{ .Values.env.POSTGRES_CONNECTION | default "" | quote }}
         - name: POSTGRES_CONN
@@ -68,16 +79,24 @@ spec:
           value: {{ .Values.env.POSTGRES_POOL_MIN | default "2" | quote }}
         - name: POSTGRES_POOL_MAX
           value: {{ .Values.env.POSTGRES_POOL_MAX | default "50" | quote }}
+
+        # Local LLM configuration
         - name: LOCAL_LLM_URL
           value: {{ .Values.env.LOCAL_LLM_URL | default "localhost:11434" | quote }}
+
+        # Debugging and logging
         - name: DEBUG_TIMING
           value: {{ .Values.env.DEBUG_TIMING | default "0" | quote }}
         - name: CELERYD_LOG_LEVEL
           value: {{ .Values.gpuCelery.logLevel | default "info" | quote }}
+
+        # NeMo ASR model configuration
         - name: LLM_REPO_NEMO
           value: {{ .Values.env.LLM_REPO_NEMO | default "nvidia/canary-qwen-2.5b" | quote }}
         - name: HF_TOKEN
           value: {{ .Values.env.HF_TOKEN | default "" | quote }}
+
+        # Model cache directories
         - name: HF_HOME
           value: {{ .Values.env.STORAGE_DIRECTORY | default "/data/honeyspeak" }}/models
         - name: TRANSFORMERS_CACHE
@@ -86,15 +105,21 @@ spec:
           value: {{ .Values.env.STORAGE_DIRECTORY | default "/data/honeyspeak" }}/models
         - name: NEMO_CACHE_DIR
           value: {{ .Values.env.STORAGE_DIRECTORY | default "/data/honeyspeak" }}/models/nemo
+
+        # Performance optimization - limit threads for GPU workloads
         - name: OMP_NUM_THREADS
-          value: "1"
+          value: "1"  # OpenMP thread count - prevents oversubscription on GPU
         - name: MKL_NUM_THREADS
-          value: "1"
+          value: "1"  # Intel MKL thread count - optimizes BLAS operations
         - name: NUMEXPR_NUM_THREADS
-          value: "1"
+          value: "1"  # NumExpr thread count - controls numerical expression evaluation
+
+        # GPU resource limits
         resources:
           limits:
             nvidia.com/gpu: 1
+
+        # Health checks for Celery worker
         livenessProbe:
           exec:
             command:
@@ -115,6 +140,8 @@ spec:
           periodSeconds: 30
           timeoutSeconds: 10
           failureThreshold: 3
+
+        # Volume mounts
         volumeMounts:
         - name: data
           mountPath: {{ .Values.storage.mountPath | default "/data" }}
@@ -122,6 +149,8 @@ spec:
         - name: comfy-output
           mountPath: {{ .Values.storage.comfy.mountPath | default "/comfyout" }}
         {{- end }}
+
+      # Volumes
       volumes:
       - name: data
         persistentVolumeClaim:
@@ -129,14 +158,17 @@ spec:
       {{- if .Values.storage.comfy.enabled }}
       - name: comfy-output
         {{- if .Values.storage.comfy.hostPath.enabled }}
+        # Host path volume for ComfyUI output
         hostPath:
           path: {{ .Values.storage.comfy.hostPath.path | quote }}
           type: DirectoryOrCreate
         {{- else if .Values.storage.comfy.nfs.enabled }}
+        # NFS volume for ComfyUI output
         nfs:
           server: {{ .Values.storage.comfy.nfs.server | quote }}
           path: {{ .Values.storage.comfy.nfs.path | quote }}
         {{- else if .Values.storage.comfy.smb.enabled }}
+        # SMB/CIFS volume for ComfyUI output
         csi:
           driver: smb.csi.k8s.io
           volumeAttributes:
