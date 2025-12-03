@@ -224,9 +224,8 @@ def generate_story_audio(
 def generate_definition_audio(
     definition: str,
     uuid: str,
-    def_id: int,
+    sid: int,
     output_dir: str,
-    i: int = 0,
     audio_model: str = "comfy-tts",
     audio_voice: str = "alloy",
     api_key: Optional[str] = None,
@@ -237,9 +236,8 @@ def generate_definition_audio(
     Args:
         definition: Definition text
         uuid: Word UUID
-        def_id: Definition ID
+        sid: Shortdef ID (shortdef.id from database)
         output_dir: Output directory path
-        i: Variant index (0 or 1)
         audio_model: OpenAI TTS model
         audio_voice: Voice name
         api_key: OpenAI API key
@@ -247,7 +245,7 @@ def generate_definition_audio(
     Returns:
         Dict with 'status' and 'file' keys
     """
-    fname = os.path.join(output_dir, f"shortdef_{uuid}_{def_id}_{i}.{audio_format}")
+    fname = os.path.join(output_dir, f"shortdef_{uuid}_{sid}.{audio_format}")
 
     if os.path.isfile(fname):
         logger.info(f"Skipping existing file: {fname}")

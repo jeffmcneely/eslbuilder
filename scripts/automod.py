@@ -50,7 +50,7 @@ SAFE_IMAGE_RE = re.compile(r"^image_([0-9a-fA-F\-]+)_(\d+)_(\d+)\.(?:png|jpg|hei
 ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".ogg", ".aac"}
 SAFE_WORD_AUDIO_RE = re.compile(r"^word_[0-9a-fA-F\-]+_0\.(?:mp3|wav|m4a|ogg|aac)$")
 SAFE_DEF_AUDIO_RE = re.compile(
-    r"^shortdef_[0-9a-fA-F\-]+_\d+_\d+\.(?:mp3|wav|m4a|ogg|aac)$"
+    r"^shortdef_[0-9a-fA-F\-]+_\d+\.(?:mp3|wav|m4a|ogg|aac)$"
 )
 
 # Filler words for audio moderation
@@ -724,7 +724,12 @@ def emit_moderation_update(
         logger.warning(f"[emit_moderation_update] Failed to publish update: {e}")
 
 
-@app.task(base=LoggingTask, bind=True, task_ignore_result=True)
+@app.task(
+    base=LoggingTask,
+    bind=True,
+    task_ignore_result=True,
+    name="scripts.automod.moderate_all_images",
+)
 def moderate_all_images(self, max_images: int = 0):
     """
     Spawn individual moderation tasks for all unmoderated images.
@@ -762,7 +767,9 @@ def moderate_all_images(self, max_images: int = 0):
     logger.info(f"[moderate_all_images] Completed spawning {total} tasks")
 
 
-@app.task(base=LoggingTask, task_ignore_result=True)
+@app.task(
+    base=LoggingTask, task_ignore_result=True, name="scripts.automod.automod_image"
+)
 def automod_image(filename: str):
     """
     Moderate a single image with three validation prompts.
@@ -959,9 +966,9 @@ def get_unmoderated_audio(asset_dir: str) -> Set[str]:
                 for ext in ["mp3", "wav", "m4a", "ogg", "aac"]:
                     moderated.add(f"word_{uuid}_0.{ext}")
 
-            # Definition audio: shortdef_{uuid}_{sid}_0.{ext}
+            # Definition audio: shortdef_{uuid}_{sid}.{ext}
             for ext in ["mp3", "wav", "m4a", "ogg", "aac"]:
-                moderated.add(f"shortdef_{uuid}_{sid}_0.{ext}")
+                moderated.add(f"shortdef_{uuid}_{sid}.{ext}")
 
         logger.info(f"[get_unmoderated_audio] Already moderated: {len(moderated)}")
     finally:
@@ -973,7 +980,12 @@ def get_unmoderated_audio(asset_dir: str) -> Set[str]:
     return unmoderated
 
 
-@app.task(base=LoggingTask, bind=True, task_ignore_result=True)
+@app.task(
+    base=LoggingTask,
+    bind=True,
+    task_ignore_result=True,
+    name="scripts.automod.moderate_all_audio",
+)
 def moderate_all_audio(
     self,
     max_audio: int = 0,
@@ -1034,13 +1046,18 @@ def moderate_all_audio(
     logger.info(f"[moderate_all_audio] Completed spawning {total} tasks")
 
 
-@app.task(base=LoggingTask, priority=2, task_ignore_result=True)
+@app.task(
+    base=LoggingTask,
+    priority=2,
+    task_ignore_result=True,
+    name="scripts.automod.audio_mod_short",
+)
 def audio_mod_short(filename: str):
     """
     Moderate a single audio file (word or shortdef) with ASR transcription.
 
     Args:
-        filename: Audio filename (e.g., word_{uuid}_0.aac or shortdef_{uuid}_{sid}_0.aac)
+        filename: Audio filename (e.g., word_{uuid}_0.aac or shortdef_{uuid}_{sid}.aac)
     """
     logger.info(f"[audio_mod_short] Processing {filename}")
 
@@ -1054,21 +1071,17 @@ def audio_mod_short(filename: str):
         asset_type = "word"
         uuid = parts[1]
         sid = 0
-        variant = 0
     elif def_match:
-        # shortdef_{uuid}_{sid}_{variant}.{ext}
+        # shortdef_{uuid}_{sid}.{ext}
         parts = filename.split("_")
         asset_type = "shortdef"
         uuid = parts[1]
-        sid = int(parts[2])
-        variant = int(parts[3].split(".")[0])
+        sid = int(parts[2].split(".")[0])  # Split on . to remove extension
     else:
         logger.error(f"[audio_mod_short] Invalid filename pattern: {filename}")
         return
 
-    logger.info(
-        f"[audio_mod_short] Parsed: type={asset_type}, uuid={uuid}, sid={sid}, variant={variant}"
-    )
+    logger.info(f"[audio_mod_short] Parsed: type={asset_type}, uuid={uuid}, sid={sid}")
 
     # Load word and definition from database
     from libs.pg_dictionary import PostgresDictionary
@@ -1137,7 +1150,7 @@ def audio_mod_short(filename: str):
                     filler_present=False,
                     review_required=True,
                 )
-                raise ValueError(f"Definition not found in database: {uuid}, sid={sid}")
+                return  # Exit gracefully instead of raising
 
             reference_text = strip_tags_smart(definition_text)
 
@@ -1157,7 +1170,28 @@ def audio_mod_short(filename: str):
             logger.error(
                 f"[audio_mod_short] Failed to get transcription for {filename}"
             )
-            raise RuntimeError(f"Transcription failed for {filename}")
+            # Record transcription failure in database
+            db.upsert_audio_moderation_result(
+                uuid=uuid,
+                sid=sid,
+                reference_text=reference_text,
+                asr_text="TRANSCRIPTION_FAILED",
+                normalized_reference="",
+                normalized_asr="",
+                num_reference_words=0,
+                word_substitutions=0,
+                word_insertions=0,
+                word_deletions=0,
+                wer=1.0,  # Maximum error
+                num_reference_chars=0,
+                char_substitutions=0,
+                char_insertions=0,
+                char_deletions=0,
+                cer=1.0,  # Maximum error
+                filler_present=False,
+                review_required=True,
+            )
+            return  # Exit gracefully instead of raising
 
         logger.info(f"[audio_mod_short] Transcription: {asr_text}")
 
@@ -1244,3 +1278,33 @@ def get_status():
         return jsonify(results)
     finally:
         db.close()
+
+
+@automod_bp.route("/start", methods=["POST"])
+def start_moderation():
+    """Start automated moderation for audio or images."""
+    from flask import request
+
+    asset_type = request.form.get("asset_type", "").lower()
+    max_files = int(request.form.get("max_files", 0))
+
+    if asset_type == "audio":
+        include_word = request.form.get("include_word", "true").lower() == "true"
+        include_shortdef = (
+            request.form.get("include_shortdef", "true").lower() == "true"
+        )
+
+        task = moderate_all_audio.delay(
+            max_audio=max_files,
+            include_word=include_word,
+            include_shortdef=include_shortdef,
+        )
+
+        return jsonify({"status": "started", "task_id": task.id})
+
+    elif asset_type == "image":
+        task = moderate_all_images.delay(max_images=max_files)
+        return jsonify({"status": "started", "task_id": task.id})
+
+    else:
+        return jsonify({"status": "error", "error": "Invalid asset_type"}), 400

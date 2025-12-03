@@ -347,7 +347,32 @@ EOF
     
     if [ "$QUIET_MODE" = false ]; then
         echo ""
-        echo -n "  Restarting deployments... "
+        echo -n "  Force deleting GPU Celery pod (GPU resource conflict)... "
+    fi
+    
+    # Force delete GPU Celery pod to avoid GPU resource deadlock
+    GPU_POD=$(kubectl get pods -n honeyspeak -l app=gpu-celery -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
+    if [ -n "$GPU_POD" ]; then
+        if kubectl delete pod -n honeyspeak "$GPU_POD" --force --grace-period=0 > /dev/null 2>&1; then
+            if [ "$QUIET_MODE" = false ]; then
+                echo -e "${GREEN}✓${NC}"
+                print_success "GPU Celery pod deleted: $GPU_POD"
+            fi
+        else
+            if [ "$QUIET_MODE" = false ]; then
+                echo -e "${YELLOW}⚠${NC}"
+            fi
+            print_warning "Could not force delete GPU pod (may not exist)"
+        fi
+    else
+        if [ "$QUIET_MODE" = false ]; then
+            echo -e "${YELLOW}⚠${NC}"
+        fi
+        print_warning "No GPU Celery pod found"
+    fi
+    
+    if [ "$QUIET_MODE" = false ]; then
+        echo -n "  Restarting other deployments... "
     fi
     
     if kubectl rollout restart deployment -n honeyspeak > /dev/null 2>&1; then
@@ -389,6 +414,7 @@ EOF
         echo -e "  ${YELLOW}View Redis logs:${NC}   kubectl logs -f -n honeyspeak -l app=redis"
         echo -e "  ${YELLOW}Get pod details:${NC}   kubectl describe pod -n honeyspeak -l app=flask"
         echo -e "  ${YELLOW}Restart all deployments:${NC}      kubectl rollout restart deployment -n honeyspeak"
+        echo -e "  ${YELLOW}Force restart GPU:${NC}             ./upstart.sh gpu"
 
         echo ""
         echo -e "${GREEN}Access the application:${NC}"
@@ -469,6 +495,89 @@ case "${ARGS[0]:-all}" in
         build_image
         deploy_to_kubernetes
         ;;
+    gpu)
+        # Force restart GPU Celery deployment only
+        CURRENT_STEP=0
+        TOTAL_STEPS=1
+        
+        if [ "$QUIET_MODE" = false ]; then
+            echo ""
+            echo -e "${CYAN}╔══════════════════════════════════════════════════════════════╗${NC}"
+            echo -e "${CYAN}║${NC}        ${GREEN}Force Restarting GPU Celery${NC}                      ${CYAN}║${NC}"
+            echo -e "${CYAN}╚══════════════════════════════════════════════════════════════╝${NC}"
+            echo ""
+        else
+            echo -e "${GREEN}Force Restarting GPU Celery${NC}"
+        fi
+
+        print_step $TOTAL_STEPS "Force Restarting GPU Celery Deployment"
+        
+        if [ "$QUIET_MODE" = false ]; then
+            echo ""
+            echo -n "  Force deleting GPU Celery pod... "
+        fi
+        
+        # Force delete GPU Celery pod to avoid GPU resource deadlock
+        GPU_POD=$(kubectl get pods -n honeyspeak -l app=gpu-celery -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
+        if [ -n "$GPU_POD" ]; then
+            if kubectl delete pod -n honeyspeak "$GPU_POD" --force --grace-period=0 > /dev/null 2>&1; then
+                if [ "$QUIET_MODE" = false ]; then
+                    echo -e "${GREEN}✓${NC}"
+                    print_success "GPU Celery pod deleted: $GPU_POD"
+                fi
+            else
+                if [ "$QUIET_MODE" = false ]; then
+                    echo -e "${RED}✗${NC}"
+                fi
+                print_error "Failed to force delete GPU pod"
+            fi
+        else
+            if [ "$QUIET_MODE" = false ]; then
+                echo -e "${YELLOW}⚠${NC}"
+            fi
+            print_warning "No GPU Celery pod found"
+        fi
+        
+        if [ "$QUIET_MODE" = false ]; then
+            echo -n "  Triggering GPU Celery deployment rollout... "
+        fi
+        
+        if kubectl rollout restart deployment -n honeyspeak gpu-celery > /dev/null 2>&1; then
+            if [ "$QUIET_MODE" = false ]; then
+                echo -e "${GREEN}✓${NC}"
+                print_success "GPU Celery deployment rollout triggered"
+            fi
+        else
+            if [ "$QUIET_MODE" = false ]; then
+                echo -e "${RED}✗${NC}"
+            fi
+            print_error "Failed to restart GPU Celery deployment"
+        fi
+        
+        if [ "$QUIET_MODE" = false ]; then
+            echo ""
+            print_info "Waiting for new pod to start..."
+            sleep 3
+            echo ""
+            print_info "Current GPU Celery pod status:"
+            echo ""
+            kubectl get pods -n honeyspeak -l app=gpu-celery --no-headers | while read line; do
+                echo "  $line"
+            done
+            
+            echo ""
+            echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+            echo -e "${GREEN}✓ GPU Celery Restart Complete!${NC}"
+            echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+            echo ""
+            echo -e "${BLUE}Useful commands:${NC}"
+            echo -e "  ${YELLOW}View GPU Celery logs:${NC}  kubectl logs -f -n honeyspeak -l app=gpu-celery"
+            echo -e "  ${YELLOW}Get pod details:${NC}       kubectl describe pod -n honeyspeak -l app=gpu-celery"
+            echo ""
+        else
+            echo -e "${GREEN}✓ GPU Celery restart complete${NC}"
+        fi
+        ;;
     app)
         # Build and restart celery and flask deployments only
         build_image
@@ -490,19 +599,60 @@ case "${ARGS[0]:-all}" in
         
         if [ "$QUIET_MODE" = false ]; then
             echo ""
-            echo -n "  Restarting celery deployment... "
+            echo -n "  Force deleting GPU Celery pod (GPU resource conflict)... "
         fi
         
-        if kubectl rollout restart deployment -n honeyspeak celery > /dev/null 2>&1; then
+        # Force delete GPU Celery pod to avoid GPU resource deadlock
+        GPU_POD=$(kubectl get pods -n honeyspeak -l app=gpu-celery -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
+        if [ -n "$GPU_POD" ]; then
+            if kubectl delete pod -n honeyspeak "$GPU_POD" --force --grace-period=0 > /dev/null 2>&1; then
+                if [ "$QUIET_MODE" = false ]; then
+                    echo -e "${GREEN}✓${NC}"
+                    print_success "GPU Celery pod deleted: $GPU_POD"
+                fi
+            else
+                if [ "$QUIET_MODE" = false ]; then
+                    echo -e "${YELLOW}⚠${NC}"
+                fi
+                print_warning "Could not force delete GPU pod (may not exist)"
+            fi
+        else
+            if [ "$QUIET_MODE" = false ]; then
+                echo -e "${YELLOW}⚠${NC}"
+            fi
+            print_warning "No GPU Celery pod found"
+        fi
+        
+        if [ "$QUIET_MODE" = false ]; then
+            echo -n "  Restarting CPU Celery deployment... "
+        fi
+        
+        if kubectl rollout restart deployment -n honeyspeak cpu-celery > /dev/null 2>&1; then
             if [ "$QUIET_MODE" = false ]; then
                 echo -e "${GREEN}✓${NC}"
-                print_success "Celery deployment restarted"
+                print_success "CPU Celery deployment restarted"
             fi
         else
             if [ "$QUIET_MODE" = false ]; then
                 echo -e "${RED}✗${NC}"
             fi
-            print_error "Failed to restart celery deployment"
+            print_error "Failed to restart CPU Celery deployment"
+        fi
+        
+        if [ "$QUIET_MODE" = false ]; then
+            echo -n "  Restarting GPU Celery deployment... "
+        fi
+        
+        if kubectl rollout restart deployment -n honeyspeak gpu-celery > /dev/null 2>&1; then
+            if [ "$QUIET_MODE" = false ]; then
+                echo -e "${GREEN}✓${NC}"
+                print_success "GPU Celery deployment restarted"
+            fi
+        else
+            if [ "$QUIET_MODE" = false ]; then
+                echo -e "${RED}✗${NC}"
+            fi
+            print_error "Failed to restart GPU Celery deployment"
         fi
         
         if [ "$QUIET_MODE" = false ]; then
@@ -525,7 +675,7 @@ case "${ARGS[0]:-all}" in
             echo ""
             print_info "Current pod status:"
             echo ""
-            kubectl get pods -n honeyspeak -l 'app in (celery,flask)' --no-headers | while read line; do
+            kubectl get pods -n honeyspeak -l 'app in (cpu-celery,gpu-celery,flask)' --no-headers | while read line; do
                 echo "  $line"
             done
             
@@ -537,6 +687,7 @@ case "${ARGS[0]:-all}" in
             echo -e "${BLUE}Useful commands:${NC}"
             echo -e "  ${YELLOW}View Flask logs:${NC}   kubectl logs -f -n honeyspeak -l app=flask"
             echo -e "  ${YELLOW}View Celery logs:${NC}  kubectl logs -f -n honeyspeak -l app=celery"
+            echo -e "  ${YELLOW}Force restart GPU:${NC}  ./upstart.sh gpu"
             echo ""
         else
             echo -e "${GREEN}✓ Restart complete${NC}"
@@ -550,6 +701,7 @@ case "${ARGS[0]:-all}" in
         echo "  build      Build and push Docker image only"
         echo "  deploy     Restart all containers"
         echo "  app        Build and restart celery and flask containers only"
+        echo "  gpu        Force restart GPU Celery deployment only (no build)"
         echo "  help       Show this help message"
         echo ""
         echo "Options:"
@@ -562,6 +714,7 @@ case "${ARGS[0]:-all}" in
         echo "  $0 build               # Build and push image only"
         echo "  $0 deploy              # Restart all containers"
         echo "  $0 app                 # Build and restart flask/celery"
+        echo "  $0 gpu                 # Force restart GPU Celery only"
         echo "  $0 build -q            # Build only with minimal output"
         echo "  $0 build --no-context  # Build without switching Docker context"
         echo ""
@@ -571,7 +724,7 @@ case "${ARGS[0]:-all}" in
         echo -e "${RED}Error: Unknown command '${ARGS[0]}'${NC}"
         echo ""
         echo "Usage: $0 [command] [options]"
-        echo "Commands: build | deploy | all | app | help"
+        echo "Commands: build | deploy | all | app | gpu | help"
         echo "Try '$0 help' for more information."
         echo ""
         exit 1

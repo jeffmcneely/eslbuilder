@@ -81,10 +81,15 @@ redis:
   image: "redis:8-alpine"
   port: 6379
 
-celery:
+# CPU-focused celery workers (prefork pool, 2 concurrency)
+cpuCelery:
   replicaCount: 1
-  concurrency: 2
-  command: ["celery", "-A", "scripts.celery_tasks.celery_app", "worker", "--loglevel=info"]
+  logLevel: info
+
+# GPU-focused celery workers (threads pool, 1 concurrency)
+gpuCelery:
+  replicaCount: 1
+  logLevel: info
 
 pvc:
   storage: "10Gi"

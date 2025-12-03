@@ -199,6 +199,62 @@
             </div>
         </div>
 
+        <!-- Per-Queue Metrics -->
+        <div class="row mb-4">
+            <div class="col-md-6">
+                <div class="card border-primary" id="cpu-queue-card">
+                    <div class="card-header bg-primary text-white">
+                        <h5 class="mb-0"><i class="bi bi-cpu"></i> CPU Queue</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="row text-center">
+                            <div class="col-4">
+                                <div class="metric-value text-primary" id="cpuPendingCount">-</div>
+                                <div class="metric-label">Pending</div>
+                            </div>
+                            <div class="col-4">
+                                <div class="metric-value text-info" id="cpuActiveCount">-</div>
+                                <div class="metric-label">Active</div>
+                            </div>
+                            <div class="col-4">
+                                <div class="metric-value text-success" id="cpuWorkersCount">-</div>
+                                <div class="metric-label">Workers</div>
+                            </div>
+                        </div>
+                        <div class="mt-3 text-muted small text-center" id="cpuPoolInfo">
+                            Pool: prefork | Concurrency: 2
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="card border-success" id="gpu-queue-card">
+                    <div class="card-header bg-success text-white">
+                        <h5 class="mb-0"><i class="bi bi-gpu-card"></i> GPU Queue</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="row text-center">
+                            <div class="col-4">
+                                <div class="metric-value text-primary" id="gpuPendingCount">-</div>
+                                <div class="metric-label">Pending</div>
+                            </div>
+                            <div class="col-4">
+                                <div class="metric-value text-info" id="gpuActiveCount">-</div>
+                                <div class="metric-label">Active</div>
+                            </div>
+                            <div class="col-4">
+                                <div class="metric-value text-success" id="gpuWorkersCount">-</div>
+                                <div class="metric-label">Workers</div>
+                            </div>
+                        </div>
+                        <div class="mt-3 text-muted small text-center" id="gpuPoolInfo">
+                            Pool: threads | Concurrency: 1
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <div class="row">
             <div class="col-md-6">
                 <div class="card mb-4" id="workers-card">
@@ -341,6 +397,37 @@
             document.getElementById('scheduledCount').textContent = data.scheduled_count;
             document.getElementById('reservedCount').textContent = data.reserved_count;
             document.getElementById('workerCount').textContent = data.workers.length;
+            
+            // Update per-queue metrics
+            if (data.queues) {
+                // CPU queue
+                if (data.queues.cpu) {
+                    document.getElementById('cpuPendingCount').textContent = data.queues.cpu.pending || 0;
+                    document.getElementById('cpuActiveCount').textContent = data.queues.cpu.active || 0;
+                    document.getElementById('cpuWorkersCount').textContent = data.queues.cpu.workers ? data.queues.cpu.workers.length : 0;
+                    
+                    // Update pool info if available
+                    if (data.queues.cpu.workers && data.queues.cpu.workers.length > 0) {
+                        const worker = data.queues.cpu.workers[0];
+                        document.getElementById('cpuPoolInfo').textContent = 
+                            `Pool: ${worker.pool || 'prefork'} | Concurrency: ${worker.max_concurrency || 2}`;
+                    }
+                }
+                
+                // GPU queue
+                if (data.queues.gpu) {
+                    document.getElementById('gpuPendingCount').textContent = data.queues.gpu.pending || 0;
+                    document.getElementById('gpuActiveCount').textContent = data.queues.gpu.active || 0;
+                    document.getElementById('gpuWorkersCount').textContent = data.queues.gpu.workers ? data.queues.gpu.workers.length : 0;
+                    
+                    // Update pool info if available
+                    if (data.queues.gpu.workers && data.queues.gpu.workers.length > 0) {
+                        const worker = data.queues.gpu.workers[0];
+                        document.getElementById('gpuPoolInfo').textContent = 
+                            `Pool: ${worker.pool || 'threads'} | Concurrency: ${worker.max_concurrency || 1}`;
+                    }
+                }
+            }
             
             // Update priority breakdown
             if (data.pending_by_priority) {

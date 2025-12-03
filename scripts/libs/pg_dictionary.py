@@ -6,7 +6,7 @@ from psycopg2 import sql
 from dataclasses import dataclass
 from pathlib import Path
 import uuid as uuid_lib
-from typing import Literal, Optional, Iterable, List
+from typing import Literal, Optional, Iterable, List, Dict
 import logging
 import warnings
 import threading
@@ -1297,7 +1297,7 @@ class PostgresDictionary:
 
         Args:
             uuid: Word UUID
-            sid: Short definition ID (0 for word audio)
+            sid: Short definition ID (shortdef.id value directly, 0 for word audio)
             reference_text: Expected text (word or definition)
             asr_text: ASR transcription output
             normalized_reference: Normalized expected text (lowercase, no punctuation)
@@ -1505,6 +1505,200 @@ class PostgresDictionary:
         """
         # Do nothing - pool is managed at class level and should persist
         pass
+
+    def get_all_definitions_with_audio_scores(
+        self,
+        limit: int = 500,
+        offset: int = 0,
+        starting_letter: Optional[str] = None,
+        level: Optional[str] = None,
+        function_label: Optional[str] = None,
+        min_cer: Optional[float] = None,
+        min_wer: Optional[float] = None,
+    ) -> List[Dict]:
+        """
+        Get definitions with audio scores, supporting filters.
+
+        Args:
+            limit: Max rows to return
+            offset: Starting offset for pagination
+            starting_letter: Filter by word starting letter (a-z or -)
+            level: CEFR level filter (a1, a2, b1, b2, c1)
+            function_label: Part of speech filter (noun, verb, adjective, adverb)
+            min_cer: Minimum CER threshold
+            min_wer: Minimum WER threshold
+
+        Returns:
+            List of dicts with uuid, sid, word, definition, cer, wer, reference_text, asr_text, etc.
+        """
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                # Build query with filters
+                where_clauses = []
+                params = []
+
+                if starting_letter:
+                    if starting_letter == "-":
+                        where_clauses.append("w.word ~ '^[^a-zA-Z]'")
+                    else:
+                        where_clauses.append("LOWER(SUBSTRING(w.word, 1, 1)) = %s")
+                        params.append(starting_letter.lower())
+
+                if level:
+                    where_clauses.append("w.level = %s")
+                    params.append(level)
+
+                if function_label:
+                    where_clauses.append("w.function_label = %s")
+                    params.append(function_label)
+
+                if min_cer is not None:
+                    where_clauses.append("s.cer >= %s")
+                    params.append(min_cer)
+
+                if min_wer is not None:
+                    where_clauses.append("s.wer >= %s")
+                    params.append(min_wer)
+
+                where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
+
+                query = f"""
+                    SELECT 
+                        w.uuid, 
+                        w.word, 
+                        w.level,
+                        w.functional_label,
+                        sd.id AS sid, 
+                        sd.definition,
+                        s.cer, 
+                        s.wer, 
+                        s.reference_text, 
+                        s.asr_text,
+                        s.normalized_reference,
+                        s.normalized_asr,
+                        s.filler_present,
+                        s.review_required
+                    FROM dict_tts_asr_scores s
+                    JOIN words w ON s.uuid = w.uuid
+                    JOIN shortdef sd ON s.uuid = sd.uuid AND s.sid = sd.id
+                    WHERE {where_sql} AND s.sid > 0
+                    ORDER BY s.cer DESC, s.wer DESC, w.word, sd.id
+                    LIMIT %s OFFSET %s
+                """
+
+                params.extend([limit, offset])
+                cursor.execute(query, params)
+
+                rows = []
+                for row in cursor.fetchall():
+                    rows.append(
+                        {
+                            "uuid": row[0],
+                            "word": row[1],
+                            "level": row[2],
+                            "function_label": row[3],
+                            "sid": row[4],
+                            "definition": row[5],
+                            "cer": float(row[6]) if row[6] is not None else 0.0,
+                            "wer": float(row[7]) if row[7] is not None else 0.0,
+                            "reference_text": row[8] or "",
+                            "asr_text": row[9] or "",
+                            "normalized_reference": row[10] or "",
+                            "normalized_asr": row[11] or "",
+                            "filler_present": row[12] or False,
+                            "review_required": row[13] or False,
+                            "filename": f"shortdef_{row[0]}_{row[4]}.aac",
+                        }
+                    )
+
+                return rows
+        finally:
+            self._put_connection(conn)
+
+    def count_definitions_with_audio_scores(
+        self,
+        starting_letter: Optional[str] = None,
+        level: Optional[str] = None,
+        function_label: Optional[str] = None,
+        min_cer: Optional[float] = None,
+        min_wer: Optional[float] = None,
+    ) -> int:
+        """
+        Count definitions with audio scores, supporting filters.
+
+        Args:
+            starting_letter: Filter by word starting letter (a-z or -)
+            level: CEFR level filter
+            function_label: Part of speech filter
+            min_cer: Minimum CER threshold
+            min_wer: Minimum WER threshold
+
+        Returns:
+            Total count
+        """
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                where_clauses = []
+                params = []
+
+                if starting_letter:
+                    if starting_letter == "-":
+                        where_clauses.append("w.word ~ '^[^a-zA-Z]'")
+                    else:
+                        where_clauses.append("LOWER(SUBSTRING(w.word, 1, 1)) = %s")
+                        params.append(starting_letter.lower())
+
+                if level:
+                    where_clauses.append("w.level = %s")
+                    params.append(level)
+
+                if function_label:
+                    where_clauses.append("w.function_label = %s")
+                    params.append(function_label)
+
+                if min_cer is not None:
+                    where_clauses.append("s.cer >= %s")
+                    params.append(min_cer)
+
+                if min_wer is not None:
+                    where_clauses.append("s.wer >= %s")
+                    params.append(min_wer)
+
+                where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
+
+                query = f"""
+                    SELECT COUNT(*)
+                    FROM dict_tts_asr_scores s
+                    JOIN words w ON s.uuid = w.uuid
+                    JOIN shortdef sd ON s.uuid = sd.uuid AND s.sid = sd.id
+                    WHERE {where_sql} AND s.sid > 0
+                """
+
+                cursor.execute(query, params)
+                return cursor.fetchone()[0]
+        finally:
+            self._put_connection(conn)
+
+    def delete_audio_score(self, uuid: str, sid: int):
+        """
+        Delete audio score from dict_tts_asr_scores table.
+
+        Args:
+            uuid: Word UUID
+            sid: Short definition ID
+        """
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "DELETE FROM dict_tts_asr_scores WHERE uuid = %s AND sid = %s",
+                    (uuid, sid),
+                )
+                conn.commit()
+        finally:
+            self._put_connection(conn)
 
     @classmethod
     def close_pool(cls):

@@ -104,6 +104,18 @@ except Exception as e:
 
     traceback.print_exc()
 
+# Register audio moderator blueprint
+try:
+    from audio_moderator import audio_moderator_bp  # type: ignore
+
+    app.register_blueprint(audio_moderator_bp, url_prefix="/audio_moderator")
+    print("[APP DEBUG] Audio moderator blueprint registered at /audio_moderator")
+except Exception as e:
+    print(f"[APP DEBUG] Could not register audio moderator blueprint: {e}")
+    import traceback
+
+    traceback.print_exc()
+
 # Register automod blueprint with SocketIO
 try:
     from automod import automod_bp, socketio, start_redis_listener  # type: ignore
@@ -1606,6 +1618,8 @@ def api_celery_status():
         # Get actual pending tasks count from broker (RabbitMQ or Redis)
         # Reserved tasks are limited by prefetch, so we need to check the broker queue
         pending_count = 0
+        pending_cpu = 0
+        pending_gpu = 0
         redis_client = None
 
         try:
@@ -1631,13 +1645,23 @@ def api_celery_status():
                 connection = pika.BlockingConnection(parameters)
                 channel = connection.channel()
 
-                # Check the main 'celery' queue
-                queue_name = "celery"
-                method = channel.queue_declare(
-                    queue=queue_name, durable=True, passive=True
-                )
-                pending_count = method.method.message_count
+                # Check both 'cpu' and 'gpu' queues
+                for queue_name in ["cpu", "gpu"]:
+                    try:
+                        method = channel.queue_declare(
+                            queue=queue_name, durable=True, passive=True
+                        )
+                        count = method.method.message_count
+                        if queue_name == "cpu":
+                            pending_cpu = count
+                        else:
+                            pending_gpu = count
+                    except Exception as q_error:
+                        print(
+                            f"[api_celery_status] Queue {queue_name} not found: {q_error}"
+                        )
 
+                pending_count = pending_cpu + pending_gpu
                 connection.close()
 
             # Check if using Redis
@@ -1646,10 +1670,10 @@ def api_celery_status():
 
                 # Parse Redis URL
                 redis_client = redis.from_url(broker_url)
-                # Default Celery queue name is 'celery'
-                queue_name = "celery"
-                # Get length of the queue in Redis
-                pending_count = redis_client.llen(queue_name)
+                # Check both cpu and gpu queues
+                pending_cpu = redis_client.llen("cpu")
+                pending_gpu = redis_client.llen("gpu")
+                pending_count = pending_cpu + pending_gpu
 
         except Exception as broker_error:
             # If broker inspection fails, fall back to 0
@@ -1658,6 +1682,8 @@ def api_celery_status():
 
             traceback.print_exc()
             pending_count = 0
+            pending_cpu = 0
+            pending_gpu = 0
 
         # Get timing stats for later use
         avg_audio_time = 0
@@ -1855,6 +1881,26 @@ def api_celery_status():
         # Create pending_by_priority dict with all pending tasks under priority 0
         pending_by_priority = {"0": pending_count}
 
+        # Separate workers by queue
+        cpu_workers = [w for w in workers if "cpu-celery" in w.get("name", "")]
+        gpu_workers = [w for w in workers if "gpu-celery" in w.get("name", "")]
+
+        # Separate active tasks by queue (infer from worker name)
+        cpu_active = [
+            t for t in formatted_active if "cpu-celery" in t.get("worker", "")
+        ]
+        gpu_active = [
+            t for t in formatted_active if "gpu-celery" in t.get("worker", "")
+        ]
+
+        # Separate reserved tasks by queue
+        cpu_reserved = [
+            t for t in formatted_reserved if "cpu-celery" in t.get("worker", "")
+        ]
+        gpu_reserved = [
+            t for t in formatted_reserved if "gpu-celery" in t.get("worker", "")
+        ]
+
         return jsonify(
             {
                 "success": True,
@@ -1874,6 +1920,25 @@ def api_celery_status():
                     "avg_image_time": round(avg_image_time, 2),
                     "estimated_time_remaining": round(estimated_time_remaining, 1),
                     "task_breakdown": task_breakdown,
+                },
+                # Per-queue metrics
+                "queues": {
+                    "cpu": {
+                        "pending": pending_cpu,
+                        "active": len(cpu_active),
+                        "reserved": len(cpu_reserved),
+                        "workers": cpu_workers,
+                        "active_tasks": cpu_active,
+                        "reserved_tasks": cpu_reserved,
+                    },
+                    "gpu": {
+                        "pending": pending_gpu,
+                        "active": len(gpu_active),
+                        "reserved": len(gpu_reserved),
+                        "workers": gpu_workers,
+                        "active_tasks": gpu_active,
+                        "reserved_tasks": gpu_reserved,
+                    },
                 },
             }
         )
@@ -1946,10 +2011,15 @@ def api_celery_clear_queues():
                 connection = pika.BlockingConnection(parameters)
                 channel = connection.channel()
 
-                # Purge the main 'celery' queue
-                queue_name = "celery"
-                method = channel.queue_purge(queue=queue_name)
-                purged_count = method.method.message_count
+                # Purge both 'cpu' and 'gpu' queues
+                for queue_name in ["cpu", "gpu"]:
+                    try:
+                        method = channel.queue_purge(queue=queue_name)
+                        purged_count += method.method.message_count
+                    except Exception as q_error:
+                        print(
+                            f"[api_celery_clear_queues] Error purging queue {queue_name}: {q_error}"
+                        )
 
                 connection.close()
 
@@ -1991,13 +2061,13 @@ def api_celery_clear_queues():
             import redis
 
             redis_client = redis.from_url(broker_url)
-            queue_name = "celery"
 
-            # Get count before deleting
-            purged_count = redis_client.llen(queue_name)
+            # Purge both cpu and gpu queues
+            for queue_name in ["cpu", "gpu"]:
+                count = redis_client.llen(queue_name)
+                purged_count += count
+                redis_client.delete(queue_name)
 
-            # Delete the queue
-            redis_client.delete(queue_name)
             redis_client.close()
 
             message = f"Purged {purged_count} pending tasks from Redis queue"
@@ -2558,6 +2628,25 @@ def api_approve_story():
 def migration():
     """Migration tools page for updating word levels."""
     return render_template("migration.html")
+
+
+@app.route("/migration/migrate_audio_filenames", methods=["POST"])
+def migration_migrate_audio_filenames():
+    """Migrate shortdef audio files from old pattern to new pattern."""
+    try:
+        # Enqueue migration task
+        task = celery.send_task("scripts.celery_tasks.migrate_shortdef_audio_filenames")
+
+        return jsonify(
+            {
+                "status": "success",
+                "task_id": task.id,
+                "message": "Audio filename migration task started",
+            }
+        )
+    except Exception as e:
+        logger.exception("Error starting audio migration task")
+        return jsonify({"status": "error", "error": str(e)}), 500
 
 
 @app.route("/migration/mark_unknown", methods=["POST"])

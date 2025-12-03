@@ -1,0 +1,147 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpu-celery
+spec:
+  replicas: {{ .Values.gpuCelery.replicaCount | default 1 }}
+  selector:
+    matchLabels:
+      app: gpu-celery
+  template:
+    metadata:
+      labels:
+        app: gpu-celery
+    spec:
+      {{- $ps := .Values.image.pullSecrets }}
+      {{- if $ps }}
+      imagePullSecrets:
+        {{- if kindIs "string" $ps }}
+        - name: {{ $ps | quote }}
+        {{- else if kindIs "slice" $ps }}
+          {{- range $i, $v := $ps }}
+            {{- if kindIs "string" $v }}
+        - name: {{ $v | quote }}
+            {{- else }}
+        - name: {{ (get $v "name") | default $v | quote }}
+            {{- end }}
+          {{- end }}
+        {{- else }}
+        - name: {{ (get $ps "name") | quote }}
+        {{- end }}
+      {{- end }}
+      containers:
+      - name: gpu-celery
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        command: ["sh", "-c", "celery -A scripts.celery_tasks.celery_app worker --loglevel=$CELERYD_LOG_LEVEL --pool=threads --concurrency=1 --queues=gpu"]
+        env:
+        - name: PYTHONPATH
+          value: "/app/scripts"
+        - name: STORAGE_HOME
+          value: {{ .Values.env.STORAGE_HOME | default "/data" | quote }}
+        - name: STORAGE_DIRECTORY
+          value: {{ .Values.env.STORAGE_DIRECTORY | default "/data/honeyspeak" | quote }}
+        - name: DATABASE_PATH
+          value: {{ .Values.env.DATABASE_PATH | default "/data/honeyspeak/Dictionary.sqlite" | quote }}
+        - name: ASSET_DIRECTORY
+          value: {{ .Values.env.ASSET_DIRECTORY | default "/data/honeyspeak/assets_hires" | quote }}
+        - name: PACKAGE_DIRECTORY
+          value: {{ .Values.env.PACKAGE_DIRECTORY | default "/data/honeyspeak/assets" | quote }}
+        - name: CELERY_BROKER_URL
+          value: {{ .Values.env.CELERY_BROKER_URL | default "amqp://guest:guest@rabbitmq:5672//" | quote }}
+        - name: CELERY_RESULT_BACKEND
+          value: {{ .Values.env.CELERY_RESULT_BACKEND | default "redis://redis:6379/0" | quote }}
+        - name: CELERY_BROKER_TRANSPORT_OPTIONS
+          value: '{"queue_arguments": {"x-max-priority": 5}}'
+        - name: DICTIONARY_API_KEY
+          value: {{ .Values.env.DICTIONARY_API_KEY | default "" | quote }}
+        - name: OPENAI_API_KEY
+          value: {{ .Values.env.OPENAI_API_KEY | default "" | quote }}
+        - name: COMFYUI_SERVER
+          value: {{ .Values.env.COMFYUI_SERVER | default "" | quote }}
+        - name: COMFY_OUTPUT_FOLDER
+          value: {{ .Values.env.COMFY_OUTPUT_FOLDER | default "" | quote }}
+        - name: POSTGRES_CONNECTION
+          value: {{ .Values.env.POSTGRES_CONNECTION | default "" | quote }}
+        - name: POSTGRES_CONN
+          value: {{ .Values.env.POSTGRES_CONN | default .Values.env.POSTGRES_CONNECTION | default "" | quote }}
+        - name: POSTGRES_POOL_MIN
+          value: {{ .Values.env.POSTGRES_POOL_MIN | default "2" | quote }}
+        - name: POSTGRES_POOL_MAX
+          value: {{ .Values.env.POSTGRES_POOL_MAX | default "50" | quote }}
+        - name: LOCAL_LLM_URL
+          value: {{ .Values.env.LOCAL_LLM_URL | default "localhost:11434" | quote }}
+        - name: DEBUG_TIMING
+          value: {{ .Values.env.DEBUG_TIMING | default "0" | quote }}
+        - name: CELERYD_LOG_LEVEL
+          value: {{ .Values.gpuCelery.logLevel | default "info" | quote }}
+        - name: LLM_REPO_NEMO
+          value: {{ .Values.env.LLM_REPO_NEMO | default "nvidia/canary-qwen-2.5b" | quote }}
+        - name: HF_TOKEN
+          value: {{ .Values.env.HF_TOKEN | default "" | quote }}
+        - name: HF_HOME
+          value: {{ .Values.env.STORAGE_DIRECTORY | default "/data/honeyspeak" }}/models
+        - name: TRANSFORMERS_CACHE
+          value: {{ .Values.env.STORAGE_DIRECTORY | default "/data/honeyspeak" }}/models/nemo
+        - name: TORCH_HOME
+          value: {{ .Values.env.STORAGE_DIRECTORY | default "/data/honeyspeak" }}/models
+        - name: NEMO_CACHE_DIR
+          value: {{ .Values.env.STORAGE_DIRECTORY | default "/data/honeyspeak" }}/models/nemo
+        - name: OMP_NUM_THREADS
+          value: "1"
+        - name: MKL_NUM_THREADS
+          value: "1"
+        - name: NUMEXPR_NUM_THREADS
+          value: "1"
+        resources:
+          limits:
+            nvidia.com/gpu: 1
+        livenessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - "celery -A scripts.celery_tasks.celery_app inspect ping -d celery@$HOSTNAME"
+          initialDelaySeconds: 120
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - "celery -A scripts.celery_tasks.celery_app inspect ping -d celery@$HOSTNAME"
+          initialDelaySeconds: 120
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        volumeMounts:
+        - name: data
+          mountPath: {{ .Values.storage.mountPath | default "/data" }}
+        {{- if .Values.storage.comfy.enabled }}
+        - name: comfy-output
+          mountPath: {{ .Values.storage.comfy.mountPath | default "/comfyout" }}
+        {{- end }}
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: honeyspeak-builder-pvc
+      {{- if .Values.storage.comfy.enabled }}
+      - name: comfy-output
+        {{- if .Values.storage.comfy.hostPath.enabled }}
+        hostPath:
+          path: {{ .Values.storage.comfy.hostPath.path | quote }}
+          type: DirectoryOrCreate
+        {{- else if .Values.storage.comfy.nfs.enabled }}
+        nfs:
+          server: {{ .Values.storage.comfy.nfs.server | quote }}
+          path: {{ .Values.storage.comfy.nfs.path | quote }}
+        {{- else if .Values.storage.comfy.smb.enabled }}
+        csi:
+          driver: smb.csi.k8s.io
+          volumeAttributes:
+            source: "//{{ .Values.storage.comfy.smb.server }}/{{ .Values.storage.comfy.smb.share }}"
+          nodeStageSecretRef:
+            name: comfy-smb-secret
+        {{- end }}
+      {{- end }}

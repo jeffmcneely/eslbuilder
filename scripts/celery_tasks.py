@@ -92,6 +92,18 @@ app.conf.update(
     },
     # Include automod tasks so they're registered with the worker
     include=["scripts.automod"],
+    # Task routing: GPU tasks go to 'gpu' queue, all others go to 'cpu' queue
+    task_routes={
+        "scripts.automod.audio_mod_short": {"queue": "gpu"},
+        "scripts.automod.automod_image": {"queue": "gpu"},
+        "scripts.celery_tasks.generate_definition_audio_task": {"queue": "gpu"},
+        "scripts.celery_tasks.generate_definition_image_task": {"queue": "gpu"},
+        "scripts.celery_tasks.generate_story_audio_task": {"queue": "gpu"},
+        "scripts.celery_tasks.generate_story_image_task": {"queue": "gpu"},
+        "scripts.celery_tasks.generate_word_audio_task": {"queue": "gpu"},
+    },
+    task_default_queue="cpu",
+    task_create_missing_queues=True,
 )
 
 
@@ -597,20 +609,19 @@ def generate_definition_audio_task(
     self,
     definition: str,
     uuid: str,
-    def_id: int,
+    sid: int,
     output_dir: str,
-    i: int = 0,
     audio_model: str = "comfy-tts",
     audio_voice: str = "alloy",
 ) -> Dict:
-    """Generate audio for a definition."""
+    """Generate audio for a definition. Uses sid (shortdef.id) directly without variants."""
     import time
 
     start_time = time.time()
 
-    logger.info(f"Generating definition audio: {uuid}_{def_id}_{i}")
+    logger.info(f"Generating definition audio: {uuid}_{sid}")
     result = generate_definition_audio(
-        definition, uuid, def_id, output_dir, i, audio_model, audio_voice
+        definition, uuid, sid, output_dir, audio_model, audio_voice
     )
 
     elapsed_time = time.time() - start_time
@@ -937,8 +948,8 @@ def generate_all_assets(
             for defn in definitions:
                 def_results = {"id": defn.id, "audio_tasks": [], "image_tasks": []}
 
-                # Check definition audio - 1 variant only
-                def_audio_file = f"shortdef_{uuid}_{defn.id}_0.aac"
+                # Check definition audio - no variants (new pattern)
+                def_audio_file = f"shortdef_{uuid}_{defn.id}.aac"
                 if def_audio_file not in existing_files and generate_audio:
                     if len(strip_tags_smart(defn.definition)) < 10:
                         logger.debug(
@@ -946,7 +957,7 @@ def generate_all_assets(
                         )
                         def_results["audio_tasks"].append(
                             {
-                                "i": 0,
+                                "sid": defn.id,
                                 "status": "skipped",
                                 "reason": "definition_too_short",
                             }
@@ -963,23 +974,26 @@ def generate_all_assets(
                                 uuid,
                                 defn.id,
                                 os.path.join(output_dir, "audio"),
-                                0,
                                 audio_model,
                                 audio_voice,
                             ),
                             priority=3,
                         )
                         def_results["audio_tasks"].append(
-                            {"i": 0, "task_id": audio_task.id, "status": "queued"}
+                            {
+                                "sid": defn.id,
+                                "task_id": audio_task.id,
+                                "status": "queued",
+                            }
                         )
                     else:
                         def_results["audio_tasks"].append(
-                            {"i": 0, "status": "would_queue"}
+                            {"sid": defn.id, "status": "would_queue"}
                         )
                     tasks_queued += 1
                 else:
                     def_results["audio_tasks"].append(
-                        {"i": 0, "status": "skipped", "reason": "exists"}
+                        {"sid": defn.id, "status": "skipped", "reason": "exists"}
                     )
                     tasks_skipped += 1
 
@@ -1192,7 +1206,7 @@ def package_asset_group(self, letter: str, asset_dir: str, package_dir: str) -> 
             word_pattern = os.path.join(hires_audio_dir, f"word_{letter}*.aac")
             word_files = glob.glob(word_pattern)
 
-            # Pattern: shortdef_{uuid}_{def_id}_{variant}.aac where uuid starts with letter
+            # Pattern: shortdef_{uuid}_{sid}.aac where uuid starts with letter (no variant suffix)
             shortdef_pattern = os.path.join(hires_audio_dir, f"shortdef_{letter}*.aac")
             shortdef_files = glob.glob(shortdef_pattern)
 
@@ -1241,7 +1255,7 @@ def package_asset_group(self, letter: str, asset_dir: str, package_dir: str) -> 
             filename = os.path.basename(filepath)
 
             # Parse filename to extract uuid and other metadata
-            # Patterns: word_{uuid}_0.aac, shortdef_{uuid}_{def_id}_{variant}.aac, image_{uuid}_{def_id}_{variant}.png
+            # Patterns: word_{uuid}_0.aac, shortdef_{uuid}_{sid}.aac, image_{uuid}_{def_id}_{variant}.png
 
             if asset_type == "audio":
                 if filename.startswith("word_"):
@@ -1259,29 +1273,27 @@ def package_asset_group(self, letter: str, asset_dir: str, package_dir: str) -> 
                         results["audio_failed"] += 1
                         continue
                 elif filename.startswith("shortdef_"):
-                    # Accept both shortdef_{uuid}_{def_id}_{variant}.aac and shortdef_{uuid}_{id}.aac
-                    match = re.match(
-                        r"shortdef_([a-f0-9-]+)_(\d+)_(\d+)\.aac", filename
-                    )
+                    # Only accept shortdef_{uuid}_{sid}.aac (no variant suffix) - strict enforcement
+                    match = re.match(r"shortdef_([a-f0-9-]+)_(\d+)\.aac", filename)
                     if match:
                         uuid = match.group(1)
                         assetgroup = "shortdef"
-                        defn_id = int(match.group(2))
-                        variant = int(match.group(3))
+                        defn_id = int(match.group(2))  # This is the sid
+                        variant = 0  # No variants for audio
                     else:
-                        # Try shortdef_{uuid}_{id}.aac (no variant)
-                        match2 = re.match(r"shortdef_([a-f0-9-]+)_(\d+)\.aac", filename)
-                        if match2:
-                            uuid = match2.group(1)
-                            assetgroup = "shortdef"
-                            defn_id = int(match2.group(2))
-                            variant = 0
+                        # Check if it's the old pattern with variant suffix
+                        if re.match(
+                            r"shortdef_([a-f0-9-]+)_(\d+)_(\d+)\.aac", filename
+                        ):
+                            logger.warning(
+                                f"Skipping old-pattern shortdef audio filename (has variant suffix): {filename}. Run migration task to rename."
+                            )
                         else:
                             logger.warning(
                                 f"Failed to parse shortdef audio filename: {filename}"
                             )
-                            results["audio_failed"] += 1
-                            continue
+                        results["audio_failed"] += 1
+                        continue
                 elif filename.startswith("story_"):
                     # story_{uuid}_{paragraph_id}.aac
                     match = re.match(r"story_([a-f0-9-]+)_(\d+)\.aac", filename)
@@ -2806,6 +2818,102 @@ def collect_definitions_with_images_task(
         "total_pages": total_pages,
         "current_page": page,
     }
+
+
+@app.task(base=LoggingTask, bind=True)
+def migrate_shortdef_audio_filenames(self) -> Dict:
+    """
+    One-time migration task to rename shortdef audio files from old pattern
+    (shortdef_{uuid}_{sid}_0.aac) to new pattern (shortdef_{uuid}_{sid}.aac).
+
+    Logs all errors and continues processing. Does not stop on individual file errors.
+    """
+    import time
+    import glob
+
+    start_time = time.time()
+    asset_dir = os.getenv("ASSET_DIRECTORY", "/data/honeyspeak/assets_hires")
+    audio_dir = os.path.join(asset_dir, "audio")
+
+    if not os.path.exists(audio_dir):
+        logger.error(f"Audio directory not found: {audio_dir}")
+        return {"status": "error", "error": "Audio directory not found"}
+
+    # Find all old-pattern files
+    old_pattern = os.path.join(audio_dir, "shortdef_*_*_0.aac")
+    old_files = glob.glob(old_pattern)
+
+    logger.info(f"Found {len(old_files)} files to migrate")
+
+    files_renamed = 0
+    files_skipped = 0
+    errors = []
+
+    for i, old_path in enumerate(old_files):
+        # Update progress every 100 files
+        if i > 0 and i % 100 == 0:
+            self.update_state(
+                state="PROGRESS",
+                meta={
+                    "current": i,
+                    "total": len(old_files),
+                    "files_renamed": files_renamed,
+                    "files_skipped": files_skipped,
+                    "errors": len(errors),
+                },
+            )
+
+        filename = os.path.basename(old_path)
+
+        # Parse old pattern: shortdef_{uuid}_{sid}_0.aac
+        match = re.match(r"shortdef_([a-f0-9-]+)_(\d+)_0\.aac", filename)
+        if not match:
+            logger.warning(f"Could not parse filename: {filename}")
+            errors.append({"file": filename, "error": "Failed to parse filename"})
+            files_skipped += 1
+            continue
+
+        uuid = match.group(1)
+        sid = match.group(2)
+
+        # New filename: shortdef_{uuid}_{sid}.aac
+        new_filename = f"shortdef_{uuid}_{sid}.aac"
+        new_path = os.path.join(audio_dir, new_filename)
+
+        # Check if new file already exists
+        if os.path.exists(new_path):
+            logger.warning(f"Target file already exists, skipping: {new_filename}")
+            errors.append({"file": filename, "error": "Target already exists"})
+            files_skipped += 1
+            continue
+
+        # Rename file
+        try:
+            os.rename(old_path, new_path)
+            logger.info(f"Renamed: {filename} -> {new_filename}")
+            files_renamed += 1
+        except Exception as e:
+            logger.error(f"Error renaming {filename}: {e}")
+            errors.append({"file": filename, "error": str(e)})
+            files_skipped += 1
+
+    elapsed_time = time.time() - start_time
+
+    result = {
+        "status": "completed",
+        "total_files": len(old_files),
+        "files_renamed": files_renamed,
+        "files_skipped": files_skipped,
+        "errors": errors,
+        "elapsed_time": elapsed_time,
+    }
+
+    logger.info(
+        f"Migration complete: {files_renamed} renamed, {files_skipped} skipped, "
+        f"{len(errors)} errors, took {elapsed_time:.2f}s"
+    )
+
+    return result
 
 
 # Expose celery app for CLI

@@ -7,6 +7,16 @@
     <a href="{{ url_for('moderator.index') }}" class="btn btn-info btn-lg" id="moderate-images-button" style="border: 3px solid #0dcaf0; box-shadow: 0 0 15px rgba(13, 202, 240, 0.5); border-radius: 10px;">
         <i class="bi bi-image"></i> Moderate Images
     </a>
+    <a href="/audio_moderator/" class="btn btn-warning btn-lg" id="moderate-audio-button" style="border: 3px solid #ffc107; box-shadow: 0 0 15px rgba(255, 193, 7, 0.5); border-radius: 10px;">
+        <i class="bi bi-volume-up"></i> Moderate Audio
+    </a>
+</div>
+
+<div class="mb-3" id="automod-controls">
+    <h5 id="automod-title">Automated Moderation</h5>
+    <button id="startAudioAutomodBtn" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#audioAutomodModal">Start Audio Automoderator</button>
+    <button id="startImageAutomodBtn" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#imageAutomodModal">Start Image Automoderator</button>
+    <div id="automodStatus" class="mt-2"></div>
 </div>
 
 <div class="row" id="build-assets-main-row">
@@ -150,4 +160,176 @@
 </div>
 {% endif %}
 
+<!-- Audio Automoderator Modal -->
+<div class="modal fade" id="audioAutomodModal" tabindex="-1" aria-labelledby="audioAutomodModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="audioAutomodModalLabel">🔊 Start Audio Automoderator</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p>This will analyze all audio files for quality issues using ASR transcription.</p>
+                <div class="mb-3">
+                    <label for="audioMaxFiles" class="form-label">Maximum Files to Process (0 = all)</label>
+                    <input type="number" class="form-control" id="audioMaxFiles" value="0" min="0">
+                </div>
+                <div class="form-check mb-2">
+                    <input type="checkbox" class="form-check-input" id="audioIncludeWord" checked>
+                    <label class="form-check-label" for="audioIncludeWord">Include Word Audio</label>
+                </div>
+                <div class="form-check mb-2">
+                    <input type="checkbox" class="form-check-input" id="audioIncludeShortdef" checked>
+                    <label class="form-check-label" for="audioIncludeShortdef">Include Definition Audio</label>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-primary" onclick="startAudioAutomod()">Start Audio Moderation</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Image Automoderator Modal -->
+<div class="modal fade" id="imageAutomodModal" tabindex="-1" aria-labelledby="imageAutomodModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="imageAutomodModalLabel">🖼️ Start Image Automoderator</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p>This will analyze all images for quality issues using vision AI.</p>
+                <div class="mb-3">
+                    <label for="imageMaxFiles" class="form-label">Maximum Files to Process (0 = all)</label>
+                    <input type="number" class="form-control" id="imageMaxFiles" value="0" min="0">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-primary" onclick="startImageAutomod()">Start Image Moderation</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+$(document).ready(function() {
+  // Modal helper to close modals
+  function closeModal(modalId) {
+    const modal = bootstrap.Modal.getInstance(document.getElementById(modalId));
+    if (modal) modal.hide();
+  }
+
+  // Start Audio Automoderator (called from modal)
+  window.startAudioAutomod = function() {
+    const maxFiles = parseInt($('#audioMaxFiles').val()) || 0;
+    const includeWord = $('#audioIncludeWord').is(':checked');
+    const includeShortdef = $('#audioIncludeShortdef').is(':checked');
+    
+    closeModal('audioAutomodModal');
+    
+    const $btn = $('#startAudioAutomodBtn');
+    $btn.prop('disabled', true);
+    $('#automodStatus').html('<div class="alert alert-info">Starting audio automoderator...</div>');
+    
+    $.ajax({
+      url: '/automod/start',
+      method: 'POST',
+      data: { 
+        asset_type: 'audio',
+        max_files: maxFiles,
+        include_word: includeWord,
+        include_shortdef: includeShortdef
+      },
+      success: function(response) {
+        $btn.prop('disabled', false);
+        if (response.status === 'started') {
+          $('#automodStatus').html(`
+            <div class="alert alert-success">
+              <strong>Audio Automoderator Started!</strong><br>
+              Task ID: <code>${response.task_id}</code><br>
+              <small>Check <a href="/celery_status">Celery Status</a> for progress.</small>
+            </div>
+          `);
+        } else {
+          $('#automodStatus').html(`
+            <div class="alert alert-danger">
+              <strong>Error:</strong> ${response.error || 'Unknown error'}
+            </div>
+          `);
+        }
+      },
+      error: function(xhr) {
+        $btn.prop('disabled', false);
+        let errorMsg = 'Request failed';
+        try {
+          const resp = JSON.parse(xhr.responseText);
+          errorMsg = resp.error || errorMsg;
+        } catch (e) {}
+        $('#automodStatus').html(`
+          <div class="alert alert-danger">
+            <strong>Error:</strong> ${errorMsg}
+          </div>
+        `);
+      }
+    });
+  };
+  
+  // Start Image Automoderator (called from modal)
+  window.startImageAutomod = function() {
+    const maxFiles = parseInt($('#imageMaxFiles').val()) || 0;
+    
+    closeModal('imageAutomodModal');
+    
+    const $btn = $('#startImageAutomodBtn');
+    $btn.prop('disabled', true);
+    $('#automodStatus').html('<div class="alert alert-info">Starting image automoderator...</div>');
+    
+    $.ajax({
+      url: '/automod/start',
+      method: 'POST',
+      data: { 
+        asset_type: 'image',
+        max_files: maxFiles
+      },
+      success: function(response) {
+        $btn.prop('disabled', false);
+        if (response.status === 'started') {
+          $('#automodStatus').html(`
+            <div class="alert alert-success">
+              <strong>Image Automoderator Started!</strong><br>
+              Task ID: <code>${response.task_id}</code><br>
+              <small>Check <a href="/celery_status">Celery Status</a> for progress.</small>
+            </div>
+          `);
+        } else {
+          $('#automodStatus').html(`
+            <div class="alert alert-danger">
+              <strong>Error:</strong> ${response.error || 'Unknown error'}
+            </div>
+          `);
+        }
+      },
+      error: function(xhr) {
+        $btn.prop('disabled', false);
+        let errorMsg = 'Request failed';
+        try {
+          const resp = JSON.parse(xhr.responseText);
+          errorMsg = resp.error || errorMsg;
+        } catch (e) {}
+        $('#automodStatus').html(`
+          <div class="alert alert-danger">
+            <strong>Error:</strong> ${errorMsg}
+          </div>
+        `);
+      }
+    });
+  };
+});
+</script>
 {% endblock %}

@@ -60,6 +60,30 @@
   <hr class="my-4">
   <h3 id="asset-management-title">Asset Management</h3>
   
+  <div class="row mt-4" id="audio-migration-row">
+    <div class="col-md-6">
+      <div class="card mb-3" id="migrate-audio-filenames-card">
+        <div class="card-body">
+          <h5 class="card-title" id="migrate-audio-filenames-title">🔊 Migrate Audio Filenames</h5>
+          <p class="card-text">
+            One-time migration to rename shortdef audio files from old pattern to new pattern:
+          </p>
+          <ul>
+            <li><strong>Old:</strong> shortdef_{uuid}_{sid}_0.aac</li>
+            <li><strong>New:</strong> shortdef_{uuid}_{sid}.aac</li>
+          </ul>
+          <p class="text-info"><strong>ℹ️ Errors are logged and processing continues. Files are not stopped on individual errors.</strong></p>
+          <button id="migrateAudioFilenamesBtn" class="btn btn-primary" id="migrate-audio-filenames-button">
+            <span class="spinner-border spinner-border-sm d-none" role="status" id="migrateAudioSpinner"></span>
+            Migrate Audio Filenames
+          </button>
+          <div id="migrateAudioResult" class="mt-3"></div>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-6"></div>
+  </div>
+  
   <div class="row mt-4" id="asset-management-row">
     <div class="col-md-6">
       <div class="card mb-3" id="relocate-files-card">
@@ -152,6 +176,66 @@
 {% block extra_scripts %}
 <script>
 $(document).ready(function() {
+  // Migrate Audio Filenames handler
+  $('#migrateAudioFilenamesBtn').on('click', function(e) {
+    e.preventDefault();
+    
+    if (!confirm('Migrate shortdef audio filenames?\n\nThis will rename files from:\n  shortdef_{uuid}_{sid}_0.aac\nto:\n  shortdef_{uuid}_{sid}.aac\n\nErrors will be logged but processing will continue.\n\nContinue?')) {
+      return;
+    }
+    
+    const $btn = $(this);
+    const $spinner = $('#migrateAudioSpinner');
+    const $result = $('#migrateAudioResult');
+    
+    // Disable button and show spinner
+    $btn.prop('disabled', true);
+    $spinner.removeClass('d-none');
+    $result.html('');
+    
+    $.ajax({
+      url: '/migration/migrate_audio_filenames',
+      method: 'POST',
+      success: function(response) {
+        $btn.prop('disabled', false);
+        $spinner.addClass('d-none');
+        
+        if (response.status === 'success') {
+          $result.html(`
+            <div class="alert alert-success">
+              <strong>Task Started!</strong><br>
+              ${response.message}<br>
+              Task ID: <code>${response.task_id}</code><br>
+              <small>Check <a href="/celery_status">Celery Status</a> or <a href="/task_status/${response.task_id}">Task Status</a> for progress.</small>
+            </div>
+          `);
+        } else {
+          $result.html(`
+            <div class="alert alert-danger">
+              <strong>Error:</strong> ${response.error || 'Unknown error'}
+            </div>
+          `);
+        }
+      },
+      error: function(xhr) {
+        $btn.prop('disabled', false);
+        $spinner.addClass('d-none');
+        
+        let errorMsg = 'Request failed';
+        try {
+          const response = JSON.parse(xhr.responseText);
+          errorMsg = response.error || errorMsg;
+        } catch (e) {}
+        
+        $result.html(`
+          <div class="alert alert-danger">
+            <strong>Error:</strong> ${errorMsg}
+          </div>
+        `);
+      }
+    });
+  });
+  
   // Update word levels handler
   $('#updateLevelsForm').on('submit', function(e) {
     e.preventDefault();
