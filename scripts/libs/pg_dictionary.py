@@ -211,6 +211,15 @@ POSTGRES_SCHEMA = [
         ON story_word_timing (story_paragraph_score_id)""",
     """CREATE INDEX IF NOT EXISTS idx_story_word_timing_op_type
         ON story_word_timing (op_type)""",
+    # GPU capacity tracking table - single row with current in-use units in GB
+    """CREATE TABLE IF NOT EXISTS gpu_capacity (
+        id            integer PRIMARY KEY,
+        in_use_units  integer NOT NULL)""",
+    """INSERT INTO gpu_capacity (id, in_use_units)
+        VALUES (1, 0)
+        ON CONFLICT (id) DO UPDATE
+        SET in_use_units = EXCLUDED.in_use_units;
+""",
 ]
 
 # Reuse dataclasses from sqlite_dictionary
@@ -639,45 +648,6 @@ class PostgresDictionary:
                     return result[0] if result else -1
         except Exception as e:
             self.logger.warning(f"[add_shortdef] Exception: {e}")
-            conn.rollback()
-            raise
-        finally:
-            self._put_connection(conn)
-
-    def add_external_asset(
-        self, word_uuid: str, assetgroup: str, sid: int, package: str, filename: str
-    ):
-        """
-        DEPRECATED: Add an external asset record.
-
-        This method is deprecated. Assets are now stored in the filesystem with predictable
-        naming conventions and discovered via filesystem scanning during packaging.
-        The external_assets table is maintained only for backwards compatibility with
-        legacy database stats/query views.
-
-        Do not use this method for new code. Assets should be written directly to the
-        filesystem using naming conventions: word_{uuid}_0.ext, shortdef_{uuid}_{id}.ext, etc.
-        """
-        warnings.warn(
-            "add_external_asset() is deprecated. Assets are now stored in filesystem "
-            "with predictable naming (word_{uuid}_0.ext, shortdef_{uuid}_{id}.ext, etc.). "
-            "The external_assets table is read-only for legacy views.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        conn = self._get_connection()
-        try:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    """INSERT INTO external_assets (uuid, assetgroup, sid, package, filename)
-                       VALUES (%s, %s, %s, %s, %s)
-                       ON CONFLICT (uuid, assetgroup, sid) 
-                       DO UPDATE SET package = EXCLUDED.package, filename = EXCLUDED.filename""",
-                    (word_uuid, assetgroup, sid, package, filename),
-                )
-                conn.commit()
-        except Exception as e:
-            self.logger.warning(f"[add_external_asset] Exception: {e}")
             conn.rollback()
             raise
         finally:

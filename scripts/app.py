@@ -2649,6 +2649,25 @@ def migration_migrate_audio_filenames():
         return jsonify({"status": "error", "error": str(e)}), 500
 
 
+@app.route("/migration/delete_sx_assets", methods=["POST"])
+def migration_delete_sx_assets():
+    try:
+        task = celery.send_task("scripts.celery_tasks.delete_sx_assets")
+
+        return jsonify(
+            {
+                "ok": True,
+                "task_id": task.id,
+                "message": "Task started to delete sx assets",
+            }
+        )
+    except Exception as e:
+        import traceback
+
+        traceback.print_exc()
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 @app.route("/migration/mark_unknown", methods=["POST"])
 def migration_mark_unknown():
     """Mark all words as level='z1'."""

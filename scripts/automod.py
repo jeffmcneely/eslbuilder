@@ -1260,11 +1260,12 @@ def audio_mod_short(filename: str):
         db.close()
 
 
-# Flask routes
-@automod_bp.route("/")
-def index():
-    """Render automod dashboard."""
-    return render_template("automod.html")
+# # Flask routes for automod dashboard
+# deprecated
+# @automod_bp.route("/")
+# def index():
+#     """Render automod dashboard."""
+#     return render_template("automod.html")
 
 
 @automod_bp.route("/api/status")

@@ -52,7 +52,7 @@ def strip_tags_smart(text: str) -> str:
     text = re.sub(r"\{sd\}.+?\{/sd\}", "", text)
     text = re.sub(r"\{sup\}.+?\{/sup\}", "", text)
     text = re.sub(r"\{dx\}.*?\{/dx\}", "", text)
-
+    text = re.sub(r"{sx.+?}", "", text)
     return text
 
 

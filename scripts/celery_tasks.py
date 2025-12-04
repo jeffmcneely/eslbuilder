@@ -354,6 +354,76 @@ def process_wordlist(
 
 
 @app.task(base=LoggingTask, bind=True)
+def delete_sx_assets(self) -> Dict:
+    """
+    Delete all audio and image assets with 'sx' tag in definitions.
+    Used to clean up assets generated with invalid prompts.
+
+    Returns:
+        Dict with deletion results
+    """
+    logger.info("Deleting all assets with 'sx' tag in definitions")
+
+    try:
+        db = PostgresDictionary()
+        STORAGE_DIRECTORY = os.environ.get("STORAGE_DIRECTORY")
+        asset_dir = Path(STORAGE_DIRECTORY) / "assets_hires"
+
+        scan_asset_directory_to_redis(asset_dir, save_subdirectories=True)
+        asset_list = get_cached_assets()
+        # Find all shortdef entries with 'sx' tag
+        sx_entries = db.execute_fetchall(
+            "SELECT uuid, id FROM shortdef WHERE definition LIKE %s", ("%{sx%",)
+        )
+
+        logger.info(f"Found {len(sx_entries)} shortdef entries with 'sx' tag")
+
+        deleted_files = 0
+        errors = []
+        filenames = []
+        for uuid, sid in sx_entries:
+            for group in ["shortdef", "image"]:
+                if group == "shortdef":
+                    filename = Path("audio") / f"shortdef_{uuid}_{sid}.aac"
+                    if filename in asset_list:
+                        filenames.append(filename)
+                else:
+                    for variant in [0, 1]:
+                        filename = Path("image") / f"image_{uuid}_{sid}_{variant}.png"
+                        if filename in asset_list:
+                            filenames.append(filename)
+
+        for filename in filenames:
+            try:
+                path = Path(filename)
+                path.unlink()  # deletes the file
+                deleted_files += 1
+            except FileNotFoundError:
+                print(f"{filename} does not exist.")
+            except PermissionError:
+                print(f"{filename} - Not allowed to delete this file.")
+
+                logger.info(f"Deleted {filename}")
+            except Exception as e:
+                error_msg = f"Failed to delete assets for {filename}: {e}"
+                logger.error(error_msg)
+
+        return {
+            "status": "success",
+            "entries_processed": len(sx_entries),
+            "total_files_deleted": deleted_files,
+            "errors": errors,
+        }
+
+    except Exception as e:
+        logger.error(f"Error deleting 'sx' assets: {e}")
+        import traceback
+
+        logger.error(traceback.format_exc())
+        return {"status": "error", "error": str(e)}
+
+
+@app.task(base=LoggingTask, bind=True)
 def mark_all_words_unknown(self) -> Dict:
     """
     Mark all words in the database as level='z1'.
