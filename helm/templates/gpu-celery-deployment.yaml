@@ -115,9 +115,9 @@ spec:
           value: "4"  # NumExpr thread count - controls numerical expression evaluation
 
         # GPU resource limits
-        resources:
-          limits:
-            nvidia.com/gpu: 1
+        # resources:
+        #   limits:
+        #     nvidia.com/gpu: 1
 
         # Health checks for Celery worker
         livenessProbe:

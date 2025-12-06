@@ -99,6 +99,8 @@
           </button>
         </div>
       </form>
+{% for word_data in word_list %}
+
       {% if word_data %}
       <div class="alert alert-success" id="word-results-success">
         <h6 id="word-results-word">Word: {{ word_data.word }}</h6>
@@ -128,48 +130,46 @@
         </ul>
         {% endif %}
         <h6>Assets:</h6>
-        {% if word_data.assets %}
+    {% if word_data.assets %}
         <ul class="list-unstyled">
-          {% for asset in word_data.assets %}
-          <li class="mb-2">
-            {% if asset.filename.endswith('.aac') or asset.filename.endswith('.mp3') %}
-              <audio controls preload="none" style="max-width: 300px; height: 32px;">
-                <source src="{{ url_for('serve_asset', filename=asset.filename) }}" type="audio/{{ 'aac' if asset.filename.endswith('.aac') else 'mpeg' }}">
-                Your browser does not support audio playback.
-              </audio>
-              <a href="{{ url_for('serve_asset', filename=asset.filename) }}" class="ms-2" download>
-                <code>{{ asset.filename }}</code>
-              </a>
-            {% elif asset.filename.endswith('.png') or asset.filename.endswith('.jpg') or asset.filename.endswith('.jpeg') or asset.filename.endswith('.heic') %}
-              <a href="{{ url_for('serve_asset', filename=asset.filename) }}" target="_blank" class="text-decoration-none">
-                <code>{{ asset.filename }}</code> 🖼️
-              </a>
-            {% else %}
-              <a href="{{ url_for('serve_asset', filename=asset.filename) }}" class="text-decoration-none">
-                <code>{{ asset.filename }}</code>
-              </a>
-            {% endif %}
-            <span class="badge bg-secondary ms-2">{{ asset.assetgroup }}</span>
-            {% if asset.definition_id is defined and asset.variant is defined %}
-            <span class="badge bg-info">def: {{ asset.definition_id }}</span>
-            <span class="badge bg-warning">var: {{ asset.variant }}</span>
-            {% else %}
-            <span class="badge bg-info">sid: {{ asset.sid }}</span>
-            {% endif %}
-          </li>
-          {% endfor %}
+        {% for asset in word_data.assets %}
+            <li class="mb-2">
+                {% if asset.filename.endswith('.aac') or asset.filename.endswith('.mp3') %}
+                    <audio controls preload="none" style="max-width: 300px; height: 32px;">
+                        <source src="{{ url_for('serve_asset', filename=asset.filename) }}" type="audio/{{ 'aac' if asset.filename.endswith('.aac') else 'mpeg' }}">
+                        Your browser does not support audio playback.
+                    </audio>
+                    <a href="{{ url_for('serve_asset', filename=asset.filename) }}" class="ms-2" download>
+                        <code>{{ asset.filename }}</code>
+                    </a>
+                {% else %}
+                    {% if asset.filename.endswith('.png') or asset.filename.endswith('.jpg') or asset.filename.endswith('.jpeg') or asset.filename.endswith('.heic') %}
+                        <a href="{{ url_for('serve_asset', filename=asset.filename) }}" target="_blank" class="text-decoration-none">
+                            <code>{{ asset.filename }}</code> 🖼️
+                        </a>
+                    {% else %}
+                        <a href="{{ url_for('serve_asset', filename=asset.filename) }}" class="text-decoration-none">
+                            <code>{{ asset.filename }}</code>
+                        </a>
+                    {% endif %}
+                {% endif %}
+                <span class="badge bg-secondary ms-2">{{ asset.assetgroup }}</span>
+                {% if asset.definition_id is defined and asset.variant is defined %}
+                    <span class="badge bg-info">def: {{ asset.definition_id }}</span>
+                    <span class="badge bg-warning">var: {{ asset.variant }}</span>
+                {% else %}
+                    <span class="badge bg-info">sid: {{ asset.sid }}</span>
+                {% endif %}
+            </li>
+        {% endfor %}
         </ul>
-        {% else %}
+    {% else %}
         <p class="text-muted">
-          <em>No assets generated yet. Use <a href="{{ url_for('build_assets') }}">Build Assets</a> to generate audio and images for this word.</em>
+        <em>No assets generated yet. Use <a href="{{ url_for('build_assets') }}">Build Assets</a> to generate audio and images for this word.</em>
         </p>
-        {% endif %}
-      </div>
-      {% elif query and not word_data %}
-      <div class="alert alert-warning" id="word-results-warning">
-        No word found matching "{{ query }}"
-      </div>
-      {% endif %}
+    {% endif %}
+  {% endif %}
+{% endfor %}
     </div>
   </div>
   {% endif %}

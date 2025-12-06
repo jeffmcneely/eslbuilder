@@ -2115,7 +2115,9 @@ def delete_word_audio(self, asset_dir: str) -> Dict:
     try:
         # Find all word_*.aac files in asset_dir and subdirectories
         for file in all_files:
-            if file.startswith("word_") and file.endswith(".aac"):
+            if file.endswith(".aac") and (
+                file.startswith("word_") or file.startswith("shortdef_")
+            ):
                 file_path = Path(asset_dir) / "audio" / file
                 if file_path.exists():
                     try:

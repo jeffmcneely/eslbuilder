@@ -267,6 +267,9 @@ def _ensure_schema_once(connection_string: str, logger):
                     cursor.execute(
                         "ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS shows_city_street BOOLEAN"
                     )
+                    cursor.execute(
+                        "ALTER TABLE dict_tts_asr_scores ADD COLUMN IF NOT EXISTS approved BOOLEAN DEFAULT false"
+                    )
 
                     # Handle image_score column - check if it exists and what type it is
                     cursor.execute(
@@ -662,6 +665,11 @@ class PostgresDictionary:
         """Get a word by its text."""
         row = self.execute_fetchone("SELECT * FROM words WHERE word = %s", (word,))
         return Word.from_row(row) if row else None
+
+    def get_words_by_text(self, word: str) -> List[Word]:
+        """Get all words matching the given text."""
+        rows = self.execute_fetchall("SELECT * FROM words WHERE word = %s", (word,))
+        return [Word.from_row(row) for row in rows]
 
     def get_uuids(self, word: str) -> List[str]:
         """Return a list of UUIDs matching the given word text."""

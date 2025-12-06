@@ -460,7 +460,6 @@ def health():
         "/build_dictionary",
         "/build_assets",
         "/moderator/",
-        "/automod/",
         "/build_package",
         "/build_stories",
         "/view_stories",
@@ -758,7 +757,7 @@ def build_dictionary():
     query = request.args.get("query", "").strip()
     word_data = None
     tables_exist = False
-
+    word_list = []
     try:
         from libs.pg_dictionary import PostgresDictionary
         from libs.sqlite_dictionary import Flags
@@ -766,110 +765,120 @@ def build_dictionary():
         pg_dict = PostgresDictionary()
         tables_exist = True  # PostgresDictionary ensures schema on init
         if query:
-            word = pg_dict.get_word_by_text(query)
-            if word:
-                # Build complete word data with definitions and assets
-                word_data = {
-                    "word": word.word,
-                    "fl": word.functional_label,
-                    "uuid": word.uuid,
-                    "flags": word.flags,
-                    "level": word.level,
-                    "definitions": [],
-                    "assets": [],
-                }
+            #            word = pg_dict.get_word_by_text(query)
+            word_list = pg_dict.get_words_by_text(query)
+            for word in word_list:
+                if word:
+                    try:
+                        # Build complete word data with definitions and assets
+                        word_data = {
+                            "word": word.word,
+                            "fl": word.functional_label,
+                            "uuid": word.uuid,
+                            "flags": word.flags,
+                            "level": word.level,
+                            "definitions": [],
+                            "assets": [],
+                        }
+                    except AttributeError as e:
+                        logger.error(f"Malformed word object: {word}, error: {e}")
+                        continue
 
-                # Compute human-readable flag names
-                try:
-                    flags_obj = Flags.from_int(word.flags or 0)
-                    flags_list = []
-                    if flags_obj.offensive:
-                        flags_list.append("Offensive")
-                    if flags_obj.british:
-                        flags_list.append("British")
-                    if flags_obj.us:
-                        flags_list.append("US")
-                    if flags_obj.old_fashioned:
-                        flags_list.append("Old-fashioned")
-                    if flags_obj.informal:
-                        flags_list.append("Informal")
-                    word_data["flags_list"] = flags_list
-                except Exception:
-                    word_data["flags_list"] = []
+                    # Compute human-readable flag names
+                    try:
+                        flags_obj = Flags.from_int(word.flags or 0)
+                        flags_list = []
+                        if flags_obj.offensive:
+                            flags_list.append("Offensive")
+                        if flags_obj.british:
+                            flags_list.append("British")
+                        if flags_obj.us:
+                            flags_list.append("US")
+                        if flags_obj.old_fashioned:
+                            flags_list.append("Old-fashioned")
+                        if flags_obj.informal:
+                            flags_list.append("Informal")
+                        word_data["flags_list"] = flags_list
+                    except Exception:
+                        word_data["flags_list"] = []
 
-                # Get definitions with sid
-                shortdefs = pg_dict.get_shortdefs(word.uuid)
-                for sd in shortdefs:
-                    word_data["definitions"].append(
-                        {"sid": sd.id, "definition": sd.definition}
-                    )
-
-                # Check filesystem for generated assets
-                try:
-                    audio_dir = os.path.join(ASSET_DIR, "audio")
-                    image_dir = os.path.join(ASSET_DIR, "image")
-
-                    # Check for word audio
-                    word_audio = f"word_{word.uuid}_0.aac"
-                    if os.path.exists(os.path.join(audio_dir, word_audio)):
-                        # Check if not already in assets from DB
-                        if not any(
-                            a["filename"] == word_audio for a in word_data["assets"]
-                        ):
-                            word_data["assets"].append(
-                                {
-                                    "assetgroup": "word",
-                                    "sid": 0,
-                                    "definition_id": 0,
-                                    "variant": 0,
-                                    "package": None,
-                                    "filename": word_audio,
-                                    "source": "filesystem",
-                                }
-                            )
-
-                    # Check for definition audio and images
+                    # Get definitions with sid
+                    shortdefs = pg_dict.get_shortdefs(word.uuid)
                     for sd in shortdefs:
-                        # Check definition audio (variant 0)
-                        def_audio = f"shortdef_{word.uuid}_{sd.id}_0.aac"
-                        if os.path.exists(os.path.join(audio_dir, def_audio)):
+                        word_data["definitions"].append(
+                            {"sid": sd.id, "definition": sd.definition}
+                        )
+
+                    # Check filesystem for generated assets
+                    try:
+                        audio_dir = os.path.join(ASSET_DIR, "audio")
+                        image_dir = os.path.join(ASSET_DIR, "image")
+
+                        # Check for word audio
+                        word_audio = f"word_{word.uuid}_0.aac"
+                        if os.path.exists(os.path.join(audio_dir, word_audio)):
+                            # Check if not already in assets from DB
                             if not any(
-                                a["filename"] == def_audio for a in word_data["assets"]
+                                a["filename"] == word_audio for a in word_data["assets"]
                             ):
                                 word_data["assets"].append(
                                     {
-                                        "assetgroup": "shortdef",
-                                        "sid": sd.id
-                                        * 100,  # sid = def_id * 100 + variant
-                                        "definition_id": sd.id,
+                                        "assetgroup": "word",
+                                        "sid": 0,
+                                        "definition_id": 0,
                                         "variant": 0,
                                         "package": None,
-                                        "filename": def_audio,
+                                        "filename": word_audio,
                                         "source": "filesystem",
                                     }
                                 )
 
-                        # Check definition images (both variants)
-                        for variant in range(2):
-                            def_image = f"image_{word.uuid}_{sd.id}_{variant}.png"
-                            if os.path.exists(os.path.join(image_dir, def_image)):
+                        # Check for definition audio and images
+                        for sd in shortdefs:
+                            # Check definition audio (variant 0)
+                            def_audio = f"shortdef_{word.uuid}_{sd.id}_0.aac"
+                            if os.path.exists(os.path.join(audio_dir, def_audio)):
                                 if not any(
-                                    a["filename"] == def_image
+                                    a["filename"] == def_audio
                                     for a in word_data["assets"]
                                 ):
                                     word_data["assets"].append(
                                         {
-                                            "assetgroup": "image",
-                                            "sid": sd.id * 100 + variant,
+                                            "assetgroup": "shortdef",
+                                            "sid": sd.id
+                                            * 100,  # sid = def_id * 100 + variant
                                             "definition_id": sd.id,
-                                            "variant": variant,
+                                            "variant": 0,
                                             "package": None,
-                                            "filename": def_image,
+                                            "filename": def_audio,
                                             "source": "filesystem",
                                         }
                                     )
-                except Exception as fs_error:
-                    logger.warning(f"Error checking filesystem for assets: {fs_error}")
+
+                            # Check definition images (both variants)
+                            for variant in range(2):
+                                def_image = f"image_{word.uuid}_{sd.id}_{variant}.png"
+                                if os.path.exists(os.path.join(image_dir, def_image)):
+                                    if not any(
+                                        a["filename"] == def_image
+                                        for a in word_data["assets"]
+                                    ):
+                                        word_data["assets"].append(
+                                            {
+                                                "assetgroup": "image",
+                                                "sid": sd.id * 100 + variant,
+                                                "definition_id": sd.id,
+                                                "variant": variant,
+                                                "package": None,
+                                                "filename": def_image,
+                                                "source": "filesystem",
+                                            }
+                                        )
+                    except Exception as fs_error:
+                        logger.warning(
+                            f"Error checking filesystem for assets: {fs_error}"
+                        )
+                    word_list.append(word_data)
 
     except Exception as e:
         flash(f"Error searching for word: {e}", "error")
@@ -880,7 +889,7 @@ def build_dictionary():
     return render_template(
         "build_dictionary.html",
         query=query,
-        word_data=word_data,
+        word_list=word_list,
         tables_exist=tables_exist,
     )
 
