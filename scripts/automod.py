@@ -4,11 +4,8 @@ Automated image moderation system using Ollama vision API.
 This module provides:
 - Celery tasks for batch image moderation
 - Ollama vision API integration with retry logic
-- Flask blueprint for real-time WebSocket dashboard
+- Flask blueprint for moderation dashboard
 - Redis caching for efficient filesystem scanning
-
-IMPORTANT: This module must be imported AFTER eventlet.monkey_patch() has been called.
-The app.py module handles monkey patching before importing this module.
 """
 
 import os
@@ -28,7 +25,6 @@ import requests
 
 from dotenv import load_dotenv
 from flask import Blueprint, render_template, jsonify, current_app
-from flask_socketio import SocketIO, emit
 
 # Import Celery app and LoggingTask from celery_tasks
 from celery_tasks import app, LoggingTask
@@ -357,69 +353,11 @@ def transcribe_audio(audio_path: str, max_retries: int = 3) -> Optional[str]:
     return None
 
 
-# Flask-SocketIO instance - initialized by app.py via socketio.init_app()
-# This is just a placeholder instance that gets properly configured later
-socketio = SocketIO(
-    message_queue=None, async_mode="eventlet", logger=False, engineio_logger=False
-)
-
 # Flask blueprint for automod dashboard
 automod_bp = Blueprint("automod", __name__, template_folder="templates")
 
 # Logger
 logger = logging.getLogger(__name__)
-
-
-# SocketIO event handlers for /automod namespace
-@socketio.on("connect", namespace="/automod")
-def handle_connect():
-    """Handle client connection to /automod namespace."""
-    logger.info("[automod] Client connected to /automod namespace")
-    emit("connection_response", {"status": "connected"})
-
-
-@socketio.on("disconnect", namespace="/automod")
-def handle_disconnect():
-    """Handle client disconnection from /automod namespace."""
-    logger.info("[automod] Client disconnected from /automod namespace")
-
-
-def start_redis_listener():
-    """
-    Start Redis pub/sub listener in a background greenthread.
-    This forwards messages from Celery workers to WebSocket clients.
-    Uses eventlet.spawn for proper eventlet integration.
-    """
-    import json
-    import eventlet
-
-    def redis_listener():
-        redis = get_redis_client()
-        if not redis:
-            logger.error("[redis_listener] Redis not available, cannot start listener")
-            return
-
-        logger.info("[redis_listener] Starting Redis pub/sub listener...")
-        pubsub = redis.pubsub()
-        pubsub.subscribe("automod:updates")
-
-        for message in pubsub.listen():
-            if message["type"] == "message":
-                try:
-                    data = json.loads(message["data"])
-                    logger.info(
-                        f"[redis_listener] Received update for {data.get('filename')}"
-                    )
-
-                    # Emit to all connected WebSocket clients
-                    socketio.emit("moderation_update", data, namespace="/automod")
-                    logger.info(f"[redis_listener] Forwarded to WebSocket clients")
-                except Exception as e:
-                    logger.error(f"[redis_listener] Error processing message: {e}")
-
-    # Start listener in background greenthread (eventlet-compatible)
-    eventlet.spawn(redis_listener)
-    logger.info("[start_redis_listener] Redis listener greenthread started")
 
 
 def get_redis_client():
@@ -650,78 +588,7 @@ def scan_image_files(asset_dir: str) -> Set[str]:
     return image_files
 
 
-def emit_moderation_update(
-    filename: str,
-    word_uuid: str,
-    sid: int,
-    variant: int,
-    word: str,
-    functional_label: str,
-    definition: str,
-    represents: Optional[bool],
-    multiple: Optional[bool],
-    offensive: Optional[bool],
-    aircraft_carrier: Optional[bool],
-    british_flag: Optional[bool],
-    city_street: Optional[bool],
-):
-    """
-    Emit WebSocket update for moderation result via Redis pub/sub.
-    This is called from Celery tasks, which run in separate processes.
-
-    Args:
-        filename: Image filename
-        word_uuid: Word UUID
-        sid: Definition ID
-        variant: Image variant number
-        word: The word being defined
-        functional_label: Part of speech
-        definition: Definition text
-        represents: Does image represent the word/definition?
-        multiple: Does image have multiple objects?
-        offensive: Is image offensive?
-        aircraft_carrier: Does this look like an aircraft carrier?
-        british_flag: Does this look like a British flag?
-        city_street: Does this show a city street?
-    """
-    try:
-        import json
-
-        redis = get_redis_client()
-        if not redis:
-            logger.warning(
-                f"[emit_moderation_update] Redis not available, skipping WebSocket update"
-            )
-            return
-
-        # Publish message to Redis channel
-        # Ensure filename includes subdirectory for proper asset serving
-        display_filename = (
-            f"image/{filename}" if not filename.startswith("image/") else filename
-        )
-        message = {
-            "filename": display_filename,
-            "uuid": word_uuid,
-            "sid": sid,
-            "variant": variant,
-            "word": word,
-            "functional_label": functional_label,
-            "definition": definition,
-            "represents_word_def": represents,
-            "has_multiple_objects": multiple,
-            "is_offensive": offensive,
-            "looks_like_aircraft_carrier": aircraft_carrier,
-            "looks_like_british_flag": british_flag,
-            "shows_city_street": city_street,
-            "analyzed_at": datetime.now().isoformat(),
-        }
-
-        redis.publish("automod:updates", json.dumps(message))
-        logger.info(
-            f"[emit_moderation_update] Published update to Redis for {filename}"
-        )
-    except Exception as e:
-        logger.warning(f"[emit_moderation_update] Failed to publish update: {e}")
+# emit_moderation_update function removed (WebSocket functionality removed)
 
 
 @app.task(
@@ -887,23 +754,6 @@ Respond with a JSON object containing boolean values for each question:
         )
 
         logger.info(f"[automod_image] Completed {filename}")
-
-        # Emit WebSocket update
-        emit_moderation_update(
-            filename=filename,
-            word_uuid=word_uuid,
-            sid=sid,
-            variant=variant,
-            word=word_data.word,
-            functional_label=word_data.functional_label,
-            definition=definition,
-            represents=represents,
-            multiple=multiple,
-            offensive=offensive,
-            aircraft_carrier=aircraft_carrier,
-            british_flag=british_flag,
-            city_street=city_street,
-        )
 
     finally:
         db.close()

@@ -31,11 +31,7 @@ tenacity>=8.2.0
 # PostgreSQL support
 psycopg2-binary>=2.9.0
 
-# WebSocket support for real-time updates
-flask-socketio==5.3.4
-simple-websocket>=1.0.0
-# Use eventlet for better Socket.IO compatibility with Gunicorn
-eventlet>=0.33.0
+# Gunicorn for production deployment
 gunicorn>=21.2.0
 
 editdistance>=0.8.1

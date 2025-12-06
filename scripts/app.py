@@ -1,9 +1,3 @@
-# CRITICAL: eventlet.monkey_patch() MUST be the very first thing imported
-# This fixes "RLock(s) were not greened" errors with Flask-SocketIO + eventlet
-import eventlet
-
-eventlet.monkey_patch()
-
 import os
 import zipfile
 import logging
@@ -116,34 +110,7 @@ except Exception as e:
 
     traceback.print_exc()
 
-# Register automod blueprint with SocketIO
-try:
-    from automod import automod_bp, socketio, start_redis_listener  # type: ignore
-
-    # Initialize Socket.IO with proper configuration for Gunicorn + eventlet
-    socketio.init_app(
-        app,
-        cors_allowed_origins="*",
-        async_mode="eventlet",  # Use eventlet for better compatibility
-        logger=False,  # Disable verbose logging
-        engineio_logger=False,  # Disable engine.io logging
-        ping_timeout=60,
-        ping_interval=25,
-        always_connect=False,  # Don't force reconnection
-        transports=["websocket", "polling"],  # Allow fallback to polling
-    )
-    app.register_blueprint(automod_bp, url_prefix="/automod")
-    print("[APP DEBUG] Automod blueprint registered at /automod with SocketIO")
-
-    # Start Redis listener for WebSocket updates
-    start_redis_listener()
-    print("[APP DEBUG] Redis listener started for automod WebSocket updates")
-except Exception as e:
-    print(f"[APP DEBUG] Could not register automod blueprint: {e}")
-    import traceback
-
-    traceback.print_exc()
-    socketio = None
+# Automod blueprint removed (required SocketIO/WebSockets)
 
 
 # Jinja2 custom filters
@@ -2774,19 +2741,7 @@ def migration_delete_word_audio():
 # For Celery CLI discovery
 celery_app = celery
 
-# Run with Socket.IO support when executed directly
+# Run Flask app when executed directly
 if __name__ == "__main__":
-    if socketio:
-        print("[APP DEBUG] Starting Flask app with Socket.IO support...")
-        # use_reloader=False is critical with eventlet to avoid monkey_patch issues
-        socketio.run(
-            app,
-            host="0.0.0.0",
-            port=5002,
-            debug=True,
-            use_reloader=False,
-            log_output=False,  # Reduce verbose websocket logging
-        )
-    else:
-        print("[APP DEBUG] Starting Flask app without Socket.IO...")
-        app.run(host="0.0.0.0", port=5002, debug=True)
+    print("[APP DEBUG] Starting Flask app...")
+    app.run(host="0.0.0.0", port=5002, debug=True)
