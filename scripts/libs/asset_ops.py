@@ -23,7 +23,98 @@ from .openai_helpers import (
     image_format,
 )
 
+
+import tempfile
+import subprocess
+from typing import Any
+
 logger = logging.getLogger(__name__)
+
+
+def generate_audio_via_xtts(
+    word: str,
+    text: str,
+    output_path: str,
+    speaker_wav: Optional[str] = None,
+    language: str = "en",
+    hf_home: Optional[str] = None,
+    use_gpu: bool = True,
+) -> Dict[str, Any]:
+    """
+    Generate audio using XTTS-v2 and convert to AAC using ffmpeg.
+
+    Args:
+        word: The word text (for logging)
+        text: Text to synthesize
+        output_path: Final output path for AAC file
+        speaker_wav: Optional reference wav for voice cloning
+        language: Language code
+        hf_home: HuggingFace cache directory
+        use_gpu: Use GPU for XTTS and ffmpeg
+
+    Returns:
+        Dict with 'status' and 'file' keys
+    """
+    try:
+        # Set HuggingFace cache dir
+        if hf_home:
+            os.environ["HF_HOME"] = hf_home
+        else:
+            hf_home = os.environ.get("HF_HOME", "/data/honeyspeak/models")
+            os.environ["HF_HOME"] = hf_home
+
+        from TTS.api import TTS
+
+        # Download/load XTTS-v2 model
+        tts_model = TTS(
+            model_name="tts_models/multilingual/multi-dataset/xtts_v2", gpu=use_gpu
+        )
+
+        # Use temp files for WAV and AAC
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as wav_tmp:
+            wav_path = wav_tmp.name
+        with tempfile.NamedTemporaryFile(suffix=".aac", delete=False) as aac_tmp:
+            aac_path = aac_tmp.name
+
+        # Generate WAV audio
+        tts_model.tts_to_file(
+            text=text,
+            speaker_wav=speaker_wav or None,
+            language=language,
+            file_path=wav_path,
+        )
+
+        # Convert WAV to AAC using ffmpeg (try GPU, fallback to CPU)
+        ffmpeg_cmd = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            wav_path,
+            "-c:a",
+            "aac",
+            aac_path,
+        ]
+        try:
+            subprocess.run(
+                ffmpeg_cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            )
+        except Exception as e:
+            logger.error(f"ffmpeg conversion failed: {e}")
+            return {"status": "error", "file": None, "error": str(e)}
+
+        # Move AAC to final output path
+        os.replace(aac_path, output_path)
+        # Clean up temp WAV
+        try:
+            os.remove(wav_path)
+        except Exception:
+            pass
+
+        logger.info(f"XTTS audio generated and converted to AAC: {output_path}")
+        return {"status": "success", "file": output_path}
+    except Exception as e:
+        logger.error(f"XTTS audio generation failed: {e}")
+        return {"status": "error", "file": None, "error": str(e)}
 
 
 def generate_word_audio(
@@ -224,9 +315,8 @@ def generate_story_audio(
 def generate_definition_audio(
     definition: str,
     uuid: str,
-    def_id: int,
+    sid: int,
     output_dir: str,
-    i: int = 0,
     audio_model: str = "comfy-tts",
     audio_voice: str = "alloy",
     api_key: Optional[str] = None,
@@ -237,9 +327,8 @@ def generate_definition_audio(
     Args:
         definition: Definition text
         uuid: Word UUID
-        def_id: Definition ID
+        sid: Shortdef ID (shortdef.id from database)
         output_dir: Output directory path
-        i: Variant index (0 or 1)
         audio_model: OpenAI TTS model
         audio_voice: Voice name
         api_key: OpenAI API key
@@ -247,7 +336,7 @@ def generate_definition_audio(
     Returns:
         Dict with 'status' and 'file' keys
     """
-    fname = os.path.join(output_dir, f"shortdef_{uuid}_{def_id}_{i}.{audio_format}")
+    fname = os.path.join(output_dir, f"shortdef_{uuid}_{sid}.{audio_format}")
 
     if os.path.isfile(fname):
         logger.info(f"Skipping existing file: {fname}")

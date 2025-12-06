@@ -1,9 +1,3 @@
-# CRITICAL: eventlet.monkey_patch() MUST be the very first thing imported
-# This fixes "RLock(s) were not greened" errors with Flask-SocketIO + eventlet
-import eventlet
-
-eventlet.monkey_patch()
-
 import os
 import zipfile
 import logging
@@ -104,34 +98,19 @@ except Exception as e:
 
     traceback.print_exc()
 
-# Register automod blueprint with SocketIO
+# Register audio moderator blueprint
 try:
-    from automod import automod_bp, socketio, start_redis_listener  # type: ignore
+    from audio_moderator import audio_moderator_bp  # type: ignore
 
-    # Initialize Socket.IO with proper configuration for Gunicorn + eventlet
-    socketio.init_app(
-        app,
-        cors_allowed_origins="*",
-        async_mode="eventlet",  # Use eventlet for better compatibility
-        logger=False,  # Disable verbose logging
-        engineio_logger=False,  # Disable engine.io logging
-        ping_timeout=60,
-        ping_interval=25,
-        always_connect=False,  # Don't force reconnection
-        transports=["websocket", "polling"],  # Allow fallback to polling
-    )
-    app.register_blueprint(automod_bp, url_prefix="/automod")
-    print("[APP DEBUG] Automod blueprint registered at /automod with SocketIO")
-
-    # Start Redis listener for WebSocket updates
-    start_redis_listener()
-    print("[APP DEBUG] Redis listener started for automod WebSocket updates")
+    app.register_blueprint(audio_moderator_bp, url_prefix="/audio_moderator")
+    print("[APP DEBUG] Audio moderator blueprint registered at /audio_moderator")
 except Exception as e:
-    print(f"[APP DEBUG] Could not register automod blueprint: {e}")
+    print(f"[APP DEBUG] Could not register audio moderator blueprint: {e}")
     import traceback
 
     traceback.print_exc()
-    socketio = None
+
+# Automod blueprint removed (required SocketIO/WebSockets)
 
 
 # Jinja2 custom filters
@@ -448,7 +427,6 @@ def health():
         "/build_dictionary",
         "/build_assets",
         "/moderator/",
-        "/automod/",
         "/build_package",
         "/build_stories",
         "/view_stories",
@@ -746,7 +724,7 @@ def build_dictionary():
     query = request.args.get("query", "").strip()
     word_data = None
     tables_exist = False
-
+    word_list = []
     try:
         from libs.pg_dictionary import PostgresDictionary
         from libs.sqlite_dictionary import Flags
@@ -754,110 +732,120 @@ def build_dictionary():
         pg_dict = PostgresDictionary()
         tables_exist = True  # PostgresDictionary ensures schema on init
         if query:
-            word = pg_dict.get_word_by_text(query)
-            if word:
-                # Build complete word data with definitions and assets
-                word_data = {
-                    "word": word.word,
-                    "fl": word.functional_label,
-                    "uuid": word.uuid,
-                    "flags": word.flags,
-                    "level": word.level,
-                    "definitions": [],
-                    "assets": [],
-                }
+            #            word = pg_dict.get_word_by_text(query)
+            word_list = pg_dict.get_words_by_text(query)
+            for word in word_list:
+                if word:
+                    try:
+                        # Build complete word data with definitions and assets
+                        word_data = {
+                            "word": word.word,
+                            "fl": word.functional_label,
+                            "uuid": word.uuid,
+                            "flags": word.flags,
+                            "level": word.level,
+                            "definitions": [],
+                            "assets": [],
+                        }
+                    except AttributeError as e:
+                        logger.error(f"Malformed word object: {word}, error: {e}")
+                        continue
 
-                # Compute human-readable flag names
-                try:
-                    flags_obj = Flags.from_int(word.flags or 0)
-                    flags_list = []
-                    if flags_obj.offensive:
-                        flags_list.append("Offensive")
-                    if flags_obj.british:
-                        flags_list.append("British")
-                    if flags_obj.us:
-                        flags_list.append("US")
-                    if flags_obj.old_fashioned:
-                        flags_list.append("Old-fashioned")
-                    if flags_obj.informal:
-                        flags_list.append("Informal")
-                    word_data["flags_list"] = flags_list
-                except Exception:
-                    word_data["flags_list"] = []
+                    # Compute human-readable flag names
+                    try:
+                        flags_obj = Flags.from_int(word.flags or 0)
+                        flags_list = []
+                        if flags_obj.offensive:
+                            flags_list.append("Offensive")
+                        if flags_obj.british:
+                            flags_list.append("British")
+                        if flags_obj.us:
+                            flags_list.append("US")
+                        if flags_obj.old_fashioned:
+                            flags_list.append("Old-fashioned")
+                        if flags_obj.informal:
+                            flags_list.append("Informal")
+                        word_data["flags_list"] = flags_list
+                    except Exception:
+                        word_data["flags_list"] = []
 
-                # Get definitions with sid
-                shortdefs = pg_dict.get_shortdefs(word.uuid)
-                for sd in shortdefs:
-                    word_data["definitions"].append(
-                        {"sid": sd.id, "definition": sd.definition}
-                    )
-
-                # Check filesystem for generated assets
-                try:
-                    audio_dir = os.path.join(ASSET_DIR, "audio")
-                    image_dir = os.path.join(ASSET_DIR, "image")
-
-                    # Check for word audio
-                    word_audio = f"word_{word.uuid}_0.aac"
-                    if os.path.exists(os.path.join(audio_dir, word_audio)):
-                        # Check if not already in assets from DB
-                        if not any(
-                            a["filename"] == word_audio for a in word_data["assets"]
-                        ):
-                            word_data["assets"].append(
-                                {
-                                    "assetgroup": "word",
-                                    "sid": 0,
-                                    "definition_id": 0,
-                                    "variant": 0,
-                                    "package": None,
-                                    "filename": word_audio,
-                                    "source": "filesystem",
-                                }
-                            )
-
-                    # Check for definition audio and images
+                    # Get definitions with sid
+                    shortdefs = pg_dict.get_shortdefs(word.uuid)
                     for sd in shortdefs:
-                        # Check definition audio (variant 0)
-                        def_audio = f"shortdef_{word.uuid}_{sd.id}_0.aac"
-                        if os.path.exists(os.path.join(audio_dir, def_audio)):
+                        word_data["definitions"].append(
+                            {"sid": sd.id, "definition": sd.definition}
+                        )
+
+                    # Check filesystem for generated assets
+                    try:
+                        audio_dir = os.path.join(ASSET_DIR, "audio")
+                        image_dir = os.path.join(ASSET_DIR, "image")
+
+                        # Check for word audio
+                        word_audio = f"word_{word.uuid}_0.aac"
+                        if os.path.exists(os.path.join(audio_dir, word_audio)):
+                            # Check if not already in assets from DB
                             if not any(
-                                a["filename"] == def_audio for a in word_data["assets"]
+                                a["filename"] == word_audio for a in word_data["assets"]
                             ):
                                 word_data["assets"].append(
                                     {
-                                        "assetgroup": "shortdef",
-                                        "sid": sd.id
-                                        * 100,  # sid = def_id * 100 + variant
-                                        "definition_id": sd.id,
+                                        "assetgroup": "word",
+                                        "sid": 0,
+                                        "definition_id": 0,
                                         "variant": 0,
                                         "package": None,
-                                        "filename": def_audio,
+                                        "filename": word_audio,
                                         "source": "filesystem",
                                     }
                                 )
 
-                        # Check definition images (both variants)
-                        for variant in range(2):
-                            def_image = f"image_{word.uuid}_{sd.id}_{variant}.png"
-                            if os.path.exists(os.path.join(image_dir, def_image)):
+                        # Check for definition audio and images
+                        for sd in shortdefs:
+                            # Check definition audio (variant 0)
+                            def_audio = f"shortdef_{word.uuid}_{sd.id}_0.aac"
+                            if os.path.exists(os.path.join(audio_dir, def_audio)):
                                 if not any(
-                                    a["filename"] == def_image
+                                    a["filename"] == def_audio
                                     for a in word_data["assets"]
                                 ):
                                     word_data["assets"].append(
                                         {
-                                            "assetgroup": "image",
-                                            "sid": sd.id * 100 + variant,
+                                            "assetgroup": "shortdef",
+                                            "sid": sd.id
+                                            * 100,  # sid = def_id * 100 + variant
                                             "definition_id": sd.id,
-                                            "variant": variant,
+                                            "variant": 0,
                                             "package": None,
-                                            "filename": def_image,
+                                            "filename": def_audio,
                                             "source": "filesystem",
                                         }
                                     )
-                except Exception as fs_error:
-                    logger.warning(f"Error checking filesystem for assets: {fs_error}")
+
+                            # Check definition images (both variants)
+                            for variant in range(2):
+                                def_image = f"image_{word.uuid}_{sd.id}_{variant}.png"
+                                if os.path.exists(os.path.join(image_dir, def_image)):
+                                    if not any(
+                                        a["filename"] == def_image
+                                        for a in word_data["assets"]
+                                    ):
+                                        word_data["assets"].append(
+                                            {
+                                                "assetgroup": "image",
+                                                "sid": sd.id * 100 + variant,
+                                                "definition_id": sd.id,
+                                                "variant": variant,
+                                                "package": None,
+                                                "filename": def_image,
+                                                "source": "filesystem",
+                                            }
+                                        )
+                    except Exception as fs_error:
+                        logger.warning(
+                            f"Error checking filesystem for assets: {fs_error}"
+                        )
+                    word_list.append(word_data)
 
     except Exception as e:
         flash(f"Error searching for word: {e}", "error")
@@ -868,7 +856,7 @@ def build_dictionary():
     return render_template(
         "build_dictionary.html",
         query=query,
-        word_data=word_data,
+        word_list=word_list,
         tables_exist=tables_exist,
     )
 
@@ -1606,6 +1594,8 @@ def api_celery_status():
         # Get actual pending tasks count from broker (RabbitMQ or Redis)
         # Reserved tasks are limited by prefetch, so we need to check the broker queue
         pending_count = 0
+        pending_cpu = 0
+        pending_gpu = 0
         redis_client = None
 
         try:
@@ -1631,13 +1621,23 @@ def api_celery_status():
                 connection = pika.BlockingConnection(parameters)
                 channel = connection.channel()
 
-                # Check the main 'celery' queue
-                queue_name = "celery"
-                method = channel.queue_declare(
-                    queue=queue_name, durable=True, passive=True
-                )
-                pending_count = method.method.message_count
+                # Check both 'cpu' and 'gpu' queues
+                for queue_name in ["cpu", "gpu"]:
+                    try:
+                        method = channel.queue_declare(
+                            queue=queue_name, durable=True, passive=True
+                        )
+                        count = method.method.message_count
+                        if queue_name == "cpu":
+                            pending_cpu = count
+                        else:
+                            pending_gpu = count
+                    except Exception as q_error:
+                        print(
+                            f"[api_celery_status] Queue {queue_name} not found: {q_error}"
+                        )
 
+                pending_count = pending_cpu + pending_gpu
                 connection.close()
 
             # Check if using Redis
@@ -1646,10 +1646,10 @@ def api_celery_status():
 
                 # Parse Redis URL
                 redis_client = redis.from_url(broker_url)
-                # Default Celery queue name is 'celery'
-                queue_name = "celery"
-                # Get length of the queue in Redis
-                pending_count = redis_client.llen(queue_name)
+                # Check both cpu and gpu queues
+                pending_cpu = redis_client.llen("cpu")
+                pending_gpu = redis_client.llen("gpu")
+                pending_count = pending_cpu + pending_gpu
 
         except Exception as broker_error:
             # If broker inspection fails, fall back to 0
@@ -1658,6 +1658,8 @@ def api_celery_status():
 
             traceback.print_exc()
             pending_count = 0
+            pending_cpu = 0
+            pending_gpu = 0
 
         # Get timing stats for later use
         avg_audio_time = 0
@@ -1855,6 +1857,26 @@ def api_celery_status():
         # Create pending_by_priority dict with all pending tasks under priority 0
         pending_by_priority = {"0": pending_count}
 
+        # Separate workers by queue
+        cpu_workers = [w for w in workers if "cpu-celery" in w.get("name", "")]
+        gpu_workers = [w for w in workers if "gpu-celery" in w.get("name", "")]
+
+        # Separate active tasks by queue (infer from worker name)
+        cpu_active = [
+            t for t in formatted_active if "cpu-celery" in t.get("worker", "")
+        ]
+        gpu_active = [
+            t for t in formatted_active if "gpu-celery" in t.get("worker", "")
+        ]
+
+        # Separate reserved tasks by queue
+        cpu_reserved = [
+            t for t in formatted_reserved if "cpu-celery" in t.get("worker", "")
+        ]
+        gpu_reserved = [
+            t for t in formatted_reserved if "gpu-celery" in t.get("worker", "")
+        ]
+
         return jsonify(
             {
                 "success": True,
@@ -1874,6 +1896,25 @@ def api_celery_status():
                     "avg_image_time": round(avg_image_time, 2),
                     "estimated_time_remaining": round(estimated_time_remaining, 1),
                     "task_breakdown": task_breakdown,
+                },
+                # Per-queue metrics
+                "queues": {
+                    "cpu": {
+                        "pending": pending_cpu,
+                        "active": len(cpu_active),
+                        "reserved": len(cpu_reserved),
+                        "workers": cpu_workers,
+                        "active_tasks": cpu_active,
+                        "reserved_tasks": cpu_reserved,
+                    },
+                    "gpu": {
+                        "pending": pending_gpu,
+                        "active": len(gpu_active),
+                        "reserved": len(gpu_reserved),
+                        "workers": gpu_workers,
+                        "active_tasks": gpu_active,
+                        "reserved_tasks": gpu_reserved,
+                    },
                 },
             }
         )
@@ -1946,10 +1987,15 @@ def api_celery_clear_queues():
                 connection = pika.BlockingConnection(parameters)
                 channel = connection.channel()
 
-                # Purge the main 'celery' queue
-                queue_name = "celery"
-                method = channel.queue_purge(queue=queue_name)
-                purged_count = method.method.message_count
+                # Purge both 'cpu' and 'gpu' queues
+                for queue_name in ["cpu", "gpu"]:
+                    try:
+                        method = channel.queue_purge(queue=queue_name)
+                        purged_count += method.method.message_count
+                    except Exception as q_error:
+                        print(
+                            f"[api_celery_clear_queues] Error purging queue {queue_name}: {q_error}"
+                        )
 
                 connection.close()
 
@@ -1991,13 +2037,13 @@ def api_celery_clear_queues():
             import redis
 
             redis_client = redis.from_url(broker_url)
-            queue_name = "celery"
 
-            # Get count before deleting
-            purged_count = redis_client.llen(queue_name)
+            # Purge both cpu and gpu queues
+            for queue_name in ["cpu", "gpu"]:
+                count = redis_client.llen(queue_name)
+                purged_count += count
+                redis_client.delete(queue_name)
 
-            # Delete the queue
-            redis_client.delete(queue_name)
             redis_client.close()
 
             message = f"Purged {purged_count} pending tasks from Redis queue"
@@ -2560,6 +2606,44 @@ def migration():
     return render_template("migration.html")
 
 
+@app.route("/migration/migrate_audio_filenames", methods=["POST"])
+def migration_migrate_audio_filenames():
+    """Migrate shortdef audio files from old pattern to new pattern."""
+    try:
+        # Enqueue migration task
+        task = celery.send_task("scripts.celery_tasks.migrate_shortdef_audio_filenames")
+
+        return jsonify(
+            {
+                "status": "success",
+                "task_id": task.id,
+                "message": "Audio filename migration task started",
+            }
+        )
+    except Exception as e:
+        logger.exception("Error starting audio migration task")
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route("/migration/delete_sx_assets", methods=["POST"])
+def migration_delete_sx_assets():
+    try:
+        task = celery.send_task("scripts.celery_tasks.delete_sx_assets")
+
+        return jsonify(
+            {
+                "ok": True,
+                "task_id": task.id,
+                "message": "Task started to delete sx assets",
+            }
+        )
+    except Exception as e:
+        import traceback
+
+        traceback.print_exc()
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 @app.route("/migration/mark_unknown", methods=["POST"])
 def migration_mark_unknown():
     """Mark all words as level='z1'."""
@@ -2657,19 +2741,7 @@ def migration_delete_word_audio():
 # For Celery CLI discovery
 celery_app = celery
 
-# Run with Socket.IO support when executed directly
+# Run Flask app when executed directly
 if __name__ == "__main__":
-    if socketio:
-        print("[APP DEBUG] Starting Flask app with Socket.IO support...")
-        # use_reloader=False is critical with eventlet to avoid monkey_patch issues
-        socketio.run(
-            app,
-            host="0.0.0.0",
-            port=5002,
-            debug=True,
-            use_reloader=False,
-            log_output=False,  # Reduce verbose websocket logging
-        )
-    else:
-        print("[APP DEBUG] Starting Flask app without Socket.IO...")
-        app.run(host="0.0.0.0", port=5002, debug=True)
+    print("[APP DEBUG] Starting Flask app...")
+    app.run(host="0.0.0.0", port=5002, debug=True)

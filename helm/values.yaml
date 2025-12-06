@@ -43,6 +43,9 @@ env:
   DEBUG_TIMING: "0"
   # Celery worker log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
   CELERYD_LOG_LEVEL: "info"
+  # NeMo Canary ASR model configuration (~2.5GB, requires GPU)
+  LLM_REPO_NEMO: "https://huggingface.co/nvidia/canary-qwen-2.5b/tree/main"
+  HF_TOKEN: ""
 
 storage:
   mountPath: "/data"
@@ -78,10 +81,15 @@ redis:
   image: "redis:8-alpine"
   port: 6379
 
-celery:
+# CPU-focused celery workers (prefork pool, 2 concurrency)
+cpuCelery:
   replicaCount: 1
-  concurrency: 2
-  command: ["celery", "-A", "scripts.celery_tasks.celery_app", "worker", "--loglevel=info"]
+  logLevel: info
+
+# GPU-focused celery workers (threads pool, 1 concurrency)
+gpuCelery:
+  replicaCount: 1
+  logLevel: info
 
 pvc:
   storage: "10Gi"

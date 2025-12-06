@@ -6,7 +6,7 @@ from psycopg2 import sql
 from dataclasses import dataclass
 from pathlib import Path
 import uuid as uuid_lib
-from typing import Literal, Optional, Iterable, List
+from typing import Literal, Optional, Iterable, List, Dict
 import logging
 import warnings
 import threading
@@ -84,6 +84,142 @@ POSTGRES_SCHEMA = [
         FOREIGN KEY (word_uuid) REFERENCES words(uuid) ON DELETE CASCADE
     )""",
     """CREATE INDEX IF NOT EXISTS idx_moderation_analyzed ON moderation_results(analyzed_at DESC)""",
+    """CREATE TABLE IF NOT EXISTS dict_tts_asr_scores (
+        id                      bigserial PRIMARY KEY,
+
+        -- identifies the dictionary entry / word being read
+        uuid                    text        NOT NULL,
+        sid                     int4        NOT NULL,
+
+        -- raw inputs/outputs
+        reference_text          text        NOT NULL, -- original expected dictionary entry
+        asr_text                text        NOT NULL, -- raw ASR output
+
+        -- normalized forms used for scoring (optional but useful for audit)
+        normalized_reference    text,
+        normalized_asr          text,
+
+        -- word-level metrics
+        num_reference_words     integer     NOT NULL,
+        word_substitutions      integer     NOT NULL,
+        word_insertions         integer     NOT NULL,
+        word_deletions          integer     NOT NULL,
+        wer                     numeric(6,4) NOT NULL, -- e.g. 0.0000–9.9999 (WER = (S+D+I)/N)
+
+        -- character-level metrics
+        num_reference_chars     integer     NOT NULL,
+        char_substitutions      integer     NOT NULL,
+        char_insertions         integer     NOT NULL,
+        char_deletions          integer     NOT NULL,
+        cer                     numeric(6,4) NOT NULL, -- CER = (Sc+Dc+Ic)/Nc
+
+        -- additional signals
+        filler_present          boolean     NOT NULL,  -- true if any unexpected insertion/filler
+        asr_mean_confidence     numeric(6,4),          -- if your ASR exposes word confidences
+
+        -- workflow / review metadata
+        review_required         boolean     NOT NULL DEFAULT true,
+        analyzed_at             timestamptz NOT NULL DEFAULT now(),
+
+        -- free-form extra info (alignment details, per-word data, etc.)
+        extra                   jsonb
+    )""",
+    # convenience indexes for lookup
+    """CREATE INDEX IF NOT EXISTS idx_dict_tts_asr_scores_uuid_sid
+        ON dict_tts_asr_scores (uuid, sid)""",
+    """CREATE INDEX IF NOT EXISTS idx_dict_tts_asr_scores_review_required
+        ON dict_tts_asr_scores (review_required)""",
+    """CREATE TABLE IF NOT EXISTS story_paragraph_scores (
+        id                      bigserial PRIMARY KEY,
+
+        -- identifies which story/entry and which paragraph
+        uuid                    text        NOT NULL,
+        paragraph_id            integer     NOT NULL,
+
+        -- raw texts
+        reference_text          text        NOT NULL,  -- expected paragraph text
+        asr_text                text        NOT NULL,  -- original ASR output (required)
+
+        -- normalized forms (optional but useful for audit/debug)
+        normalized_reference    text,
+        normalized_asr          text,
+
+        -- word-level metrics
+        num_reference_words     integer     NOT NULL,
+        num_asr_words           integer     NOT NULL,
+        word_substitutions      integer     NOT NULL,
+        word_insertions         integer     NOT NULL,
+        word_deletions          integer     NOT NULL,
+        wer                     numeric(6,4) NOT NULL, -- (S + D + I) / N_ref
+
+        -- character-level metrics
+        num_reference_chars     integer     NOT NULL,
+        num_asr_chars           integer     NOT NULL,
+        char_substitutions      integer     NOT NULL,
+        char_insertions         integer     NOT NULL,
+        char_deletions          integer     NOT NULL,
+        cer                     numeric(6,4) NOT NULL, -- char-level error rate
+
+        -- semantic / ML-based metrics (optional but very useful)
+        embedding_similarity    numeric(6,4),          -- cosine similarity [0,1]
+        bertscore_f1            numeric(6,4),          -- if you compute BERTScore
+
+        -- ASR confidence aggregates (if available)
+        asr_mean_confidence     numeric(6,4),
+        asr_min_confidence      numeric(6,4),
+
+        -- review metadata
+        review_required         boolean     NOT NULL DEFAULT true,
+        analyzed_at             timestamptz NOT NULL DEFAULT now(),
+
+        -- free-form JSON for anything else (model versions, detailed diff, etc.)
+        extra                   jsonb
+    )""",
+    """CREATE INDEX IF NOT EXISTS idx_story_paragraph_scores_uuid_paragraph
+        ON story_paragraph_scores (uuid, paragraph_id)""",
+    """CREATE INDEX IF NOT EXISTS idx_story_paragraph_scores_review_required
+        ON story_paragraph_scores (review_required)""",
+    # -- Timing / alignment table (word-level timestamps and ops)
+    """CREATE TABLE IF NOT EXISTS story_word_timing (
+        id                          bigserial PRIMARY KEY,
+
+        -- link back to the scored paragraph
+        story_paragraph_score_id    bigint      NOT NULL
+            REFERENCES story_paragraph_scores(id)
+            ON DELETE CASCADE,
+
+        -- positions in reference and ASR sequences (0- or 1-based; your choice)
+        ref_word_index              integer,           -- index in reference text
+        asr_word_index              integer,           -- index in ASR text
+
+        -- actual token texts (useful for debugging/highlighting)
+        ref_word                    text,              -- reference token (may be NULL on insertion)
+        asr_word                    text,              -- ASR token (may be NULL on deletion)
+
+        -- alignment operation type
+        op_type                     text        NOT NULL
+            CHECK (op_type IN ('match', 'substitution', 'insertion', 'deletion')),
+
+        -- timing information from ASR (relative to start of audio)
+        start_time_sec              numeric(10,4),     -- NULL for deleted ref words
+        end_time_sec                numeric(10,4),
+        asr_confidence              numeric(6,4),      -- per-word confidence if available
+
+        created_at                  timestamptz NOT NULL DEFAULT now()
+    )""",
+    """CREATE INDEX IF NOT EXISTS idx_story_word_timing_score_id
+        ON story_word_timing (story_paragraph_score_id)""",
+    """CREATE INDEX IF NOT EXISTS idx_story_word_timing_op_type
+        ON story_word_timing (op_type)""",
+    # GPU capacity tracking table - single row with current in-use units in GB
+    """CREATE TABLE IF NOT EXISTS gpu_capacity (
+        id            integer PRIMARY KEY,
+        in_use_units  integer NOT NULL)""",
+    """INSERT INTO gpu_capacity (id, in_use_units)
+        VALUES (1, 0)
+        ON CONFLICT (id) DO UPDATE
+        SET in_use_units = EXCLUDED.in_use_units;
+""",
 ]
 
 # Reuse dataclasses from sqlite_dictionary
@@ -130,6 +266,9 @@ def _ensure_schema_once(connection_string: str, logger):
                     )
                     cursor.execute(
                         "ALTER TABLE moderation_results ADD COLUMN IF NOT EXISTS shows_city_street BOOLEAN"
+                    )
+                    cursor.execute(
+                        "ALTER TABLE dict_tts_asr_scores ADD COLUMN IF NOT EXISTS approved BOOLEAN DEFAULT false"
                     )
 
                     # Handle image_score column - check if it exists and what type it is
@@ -517,45 +656,6 @@ class PostgresDictionary:
         finally:
             self._put_connection(conn)
 
-    def add_external_asset(
-        self, word_uuid: str, assetgroup: str, sid: int, package: str, filename: str
-    ):
-        """
-        DEPRECATED: Add an external asset record.
-
-        This method is deprecated. Assets are now stored in the filesystem with predictable
-        naming conventions and discovered via filesystem scanning during packaging.
-        The external_assets table is maintained only for backwards compatibility with
-        legacy database stats/query views.
-
-        Do not use this method for new code. Assets should be written directly to the
-        filesystem using naming conventions: word_{uuid}_0.ext, shortdef_{uuid}_{id}.ext, etc.
-        """
-        warnings.warn(
-            "add_external_asset() is deprecated. Assets are now stored in filesystem "
-            "with predictable naming (word_{uuid}_0.ext, shortdef_{uuid}_{id}.ext, etc.). "
-            "The external_assets table is read-only for legacy views.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        conn = self._get_connection()
-        try:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    """INSERT INTO external_assets (uuid, assetgroup, sid, package, filename)
-                       VALUES (%s, %s, %s, %s, %s)
-                       ON CONFLICT (uuid, assetgroup, sid) 
-                       DO UPDATE SET package = EXCLUDED.package, filename = EXCLUDED.filename""",
-                    (word_uuid, assetgroup, sid, package, filename),
-                )
-                conn.commit()
-        except Exception as e:
-            self.logger.warning(f"[add_external_asset] Exception: {e}")
-            conn.rollback()
-            raise
-        finally:
-            self._put_connection(conn)
-
     def get_word_by_uuid(self, word_uuid: str) -> Optional[Word]:
         """Get a word by its UUID."""
         row = self.execute_fetchone("SELECT * FROM words WHERE uuid = %s", (word_uuid,))
@@ -565,6 +665,11 @@ class PostgresDictionary:
         """Get a word by its text."""
         row = self.execute_fetchone("SELECT * FROM words WHERE word = %s", (word,))
         return Word.from_row(row) if row else None
+
+    def get_words_by_text(self, word: str) -> List[Word]:
+        """Get all words matching the given text."""
+        rows = self.execute_fetchall("SELECT * FROM words WHERE word = %s", (word,))
+        return [Word.from_row(row) for row in rows]
 
     def get_uuids(self, word: str) -> List[str]:
         """Return a list of UUIDs matching the given word text."""
@@ -1142,6 +1247,135 @@ class PostgresDictionary:
         finally:
             self._put_connection(conn)
 
+    def upsert_audio_moderation_result(
+        self,
+        uuid: str,
+        sid: int,
+        reference_text: str,
+        asr_text: str,
+        normalized_reference: str,
+        normalized_asr: str,
+        num_reference_words: int,
+        word_substitutions: int,
+        word_insertions: int,
+        word_deletions: int,
+        wer: float,
+        num_reference_chars: int,
+        char_substitutions: int,
+        char_insertions: int,
+        char_deletions: int,
+        cer: float,
+        filler_present: bool,
+        asr_mean_confidence: Optional[float] = None,
+        review_required: bool = True,
+    ):
+        """
+        Insert or update audio moderation result (ASR transcription + Levenshtein metrics).
+        Uses COALESCE to preserve existing non-null values when updating.
+
+        Args:
+            uuid: Word UUID
+            sid: Short definition ID (shortdef.id value directly, 0 for word audio)
+            reference_text: Expected text (word or definition)
+            asr_text: ASR transcription output
+            normalized_reference: Normalized expected text (lowercase, no punctuation)
+            normalized_asr: Normalized ASR text (lowercase, no punctuation)
+            num_reference_words: Number of words in reference
+            word_substitutions: Word-level substitution count
+            word_insertions: Word-level insertion count
+            word_deletions: Word-level deletion count
+            wer: Word Error Rate (0.0 to 1.0+)
+            num_reference_chars: Number of characters in reference
+            char_substitutions: Character-level substitution count
+            char_insertions: Character-level insertion count
+            char_deletions: Character-level deletion count
+            cer: Character Error Rate (0.0 to 1.0+)
+            filler_present: Whether filler words detected ("um", "uh", etc.)
+            asr_mean_confidence: Optional mean confidence score from ASR model
+            review_required: Whether manual review is needed
+        """
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """INSERT INTO dict_tts_asr_scores 
+                       (uuid, sid, reference_text, asr_text, normalized_reference, normalized_asr, 
+                        num_reference_words, word_substitutions, word_insertions, word_deletions, wer,
+                        num_reference_chars, char_substitutions, char_insertions, char_deletions, cer,
+                        filler_present, asr_mean_confidence, review_required, analyzed_at)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                       ON CONFLICT (uuid, sid) 
+                       DO UPDATE SET 
+                           reference_text = COALESCE(%s, dict_tts_asr_scores.reference_text),
+                           asr_text = COALESCE(%s, dict_tts_asr_scores.asr_text),
+                           normalized_reference = COALESCE(%s, dict_tts_asr_scores.normalized_reference),
+                           normalized_asr = COALESCE(%s, dict_tts_asr_scores.normalized_asr),
+                           num_reference_words = COALESCE(%s, dict_tts_asr_scores.num_reference_words),
+                           word_substitutions = COALESCE(%s, dict_tts_asr_scores.word_substitutions),
+                           word_insertions = COALESCE(%s, dict_tts_asr_scores.word_insertions),
+                           word_deletions = COALESCE(%s, dict_tts_asr_scores.word_deletions),
+                           wer = COALESCE(%s, dict_tts_asr_scores.wer),
+                           num_reference_chars = COALESCE(%s, dict_tts_asr_scores.num_reference_chars),
+                           char_substitutions = COALESCE(%s, dict_tts_asr_scores.char_substitutions),
+                           char_insertions = COALESCE(%s, dict_tts_asr_scores.char_insertions),
+                           char_deletions = COALESCE(%s, dict_tts_asr_scores.char_deletions),
+                           cer = COALESCE(%s, dict_tts_asr_scores.cer),
+                           filler_present = COALESCE(%s, dict_tts_asr_scores.filler_present),
+                           asr_mean_confidence = COALESCE(%s, dict_tts_asr_scores.asr_mean_confidence),
+                           review_required = COALESCE(%s, dict_tts_asr_scores.review_required),
+                           analyzed_at = NOW()""",
+                    (
+                        # INSERT values
+                        uuid,
+                        sid,
+                        reference_text,
+                        asr_text,
+                        normalized_reference,
+                        normalized_asr,
+                        num_reference_words,
+                        word_substitutions,
+                        word_insertions,
+                        word_deletions,
+                        wer,
+                        num_reference_chars,
+                        char_substitutions,
+                        char_insertions,
+                        char_deletions,
+                        cer,
+                        filler_present,
+                        asr_mean_confidence,
+                        review_required,
+                        # UPDATE values (COALESCE)
+                        reference_text,
+                        asr_text,
+                        normalized_reference,
+                        normalized_asr,
+                        num_reference_words,
+                        word_substitutions,
+                        word_insertions,
+                        word_deletions,
+                        wer,
+                        num_reference_chars,
+                        char_substitutions,
+                        char_insertions,
+                        char_deletions,
+                        cer,
+                        filler_present,
+                        asr_mean_confidence,
+                        review_required,
+                    ),
+                )
+                conn.commit()
+                self.logger.debug(
+                    f"[upsert_audio_moderation_result] Upserted result for {uuid}/{sid}: WER={wer:.4f}, CER={cer:.4f}"
+                )
+        except Exception as e:
+            self.logger.error(f"[upsert_audio_moderation_result] Exception: {e}")
+            conn.rollback()
+            raise
+        finally:
+            self._put_connection(conn)
+
     def delete_all_moderation_results(self):
         """
         Delete all rows from moderation_results table.
@@ -1249,6 +1483,200 @@ class PostgresDictionary:
         """
         # Do nothing - pool is managed at class level and should persist
         pass
+
+    def get_all_definitions_with_audio_scores(
+        self,
+        limit: int = 500,
+        offset: int = 0,
+        starting_letter: Optional[str] = None,
+        level: Optional[str] = None,
+        function_label: Optional[str] = None,
+        min_cer: Optional[float] = None,
+        min_wer: Optional[float] = None,
+    ) -> List[Dict]:
+        """
+        Get definitions with audio scores, supporting filters.
+
+        Args:
+            limit: Max rows to return
+            offset: Starting offset for pagination
+            starting_letter: Filter by word starting letter (a-z or -)
+            level: CEFR level filter (a1, a2, b1, b2, c1)
+            function_label: Part of speech filter (noun, verb, adjective, adverb)
+            min_cer: Minimum CER threshold
+            min_wer: Minimum WER threshold
+
+        Returns:
+            List of dicts with uuid, sid, word, definition, cer, wer, reference_text, asr_text, etc.
+        """
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                # Build query with filters
+                where_clauses = []
+                params = []
+
+                if starting_letter:
+                    if starting_letter == "-":
+                        where_clauses.append("w.word ~ '^[^a-zA-Z]'")
+                    else:
+                        where_clauses.append("LOWER(SUBSTRING(w.word, 1, 1)) = %s")
+                        params.append(starting_letter.lower())
+
+                if level:
+                    where_clauses.append("w.level = %s")
+                    params.append(level)
+
+                if function_label:
+                    where_clauses.append("w.function_label = %s")
+                    params.append(function_label)
+
+                if min_cer is not None:
+                    where_clauses.append("s.cer >= %s")
+                    params.append(min_cer)
+
+                if min_wer is not None:
+                    where_clauses.append("s.wer >= %s")
+                    params.append(min_wer)
+
+                where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
+
+                query = f"""
+                    SELECT 
+                        w.uuid, 
+                        w.word, 
+                        w.level,
+                        w.functional_label,
+                        sd.id AS sid, 
+                        sd.definition,
+                        s.cer, 
+                        s.wer, 
+                        s.reference_text, 
+                        s.asr_text,
+                        s.normalized_reference,
+                        s.normalized_asr,
+                        s.filler_present,
+                        s.review_required
+                    FROM dict_tts_asr_scores s
+                    JOIN words w ON s.uuid = w.uuid
+                    JOIN shortdef sd ON s.uuid = sd.uuid AND s.sid = sd.id
+                    WHERE {where_sql} AND s.sid > 0
+                    ORDER BY s.cer DESC, s.wer DESC, w.word, sd.id
+                    LIMIT %s OFFSET %s
+                """
+
+                params.extend([limit, offset])
+                cursor.execute(query, params)
+
+                rows = []
+                for row in cursor.fetchall():
+                    rows.append(
+                        {
+                            "uuid": row[0],
+                            "word": row[1],
+                            "level": row[2],
+                            "function_label": row[3],
+                            "sid": row[4],
+                            "definition": row[5],
+                            "cer": float(row[6]) if row[6] is not None else 0.0,
+                            "wer": float(row[7]) if row[7] is not None else 0.0,
+                            "reference_text": row[8] or "",
+                            "asr_text": row[9] or "",
+                            "normalized_reference": row[10] or "",
+                            "normalized_asr": row[11] or "",
+                            "filler_present": row[12] or False,
+                            "review_required": row[13] or False,
+                            "filename": f"shortdef_{row[0]}_{row[4]}.aac",
+                        }
+                    )
+
+                return rows
+        finally:
+            self._put_connection(conn)
+
+    def count_definitions_with_audio_scores(
+        self,
+        starting_letter: Optional[str] = None,
+        level: Optional[str] = None,
+        function_label: Optional[str] = None,
+        min_cer: Optional[float] = None,
+        min_wer: Optional[float] = None,
+    ) -> int:
+        """
+        Count definitions with audio scores, supporting filters.
+
+        Args:
+            starting_letter: Filter by word starting letter (a-z or -)
+            level: CEFR level filter
+            function_label: Part of speech filter
+            min_cer: Minimum CER threshold
+            min_wer: Minimum WER threshold
+
+        Returns:
+            Total count
+        """
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                where_clauses = []
+                params = []
+
+                if starting_letter:
+                    if starting_letter == "-":
+                        where_clauses.append("w.word ~ '^[^a-zA-Z]'")
+                    else:
+                        where_clauses.append("LOWER(SUBSTRING(w.word, 1, 1)) = %s")
+                        params.append(starting_letter.lower())
+
+                if level:
+                    where_clauses.append("w.level = %s")
+                    params.append(level)
+
+                if function_label:
+                    where_clauses.append("w.function_label = %s")
+                    params.append(function_label)
+
+                if min_cer is not None:
+                    where_clauses.append("s.cer >= %s")
+                    params.append(min_cer)
+
+                if min_wer is not None:
+                    where_clauses.append("s.wer >= %s")
+                    params.append(min_wer)
+
+                where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
+
+                query = f"""
+                    SELECT COUNT(*)
+                    FROM dict_tts_asr_scores s
+                    JOIN words w ON s.uuid = w.uuid
+                    JOIN shortdef sd ON s.uuid = sd.uuid AND s.sid = sd.id
+                    WHERE {where_sql} AND s.sid > 0
+                """
+
+                cursor.execute(query, params)
+                return cursor.fetchone()[0]
+        finally:
+            self._put_connection(conn)
+
+    def delete_audio_score(self, uuid: str, sid: int):
+        """
+        Delete audio score from dict_tts_asr_scores table.
+
+        Args:
+            uuid: Word UUID
+            sid: Short definition ID
+        """
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "DELETE FROM dict_tts_asr_scores WHERE uuid = %s AND sid = %s",
+                    (uuid, sid),
+                )
+                conn.commit()
+        finally:
+            self._put_connection(conn)
 
     @classmethod
     def close_pool(cls):

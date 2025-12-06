@@ -4,6 +4,7 @@ import os, time
 from TTS.api import TTS
 import folder_paths
 
+
 #
 # Node 1: XTTSLoader
 #
@@ -37,11 +38,11 @@ class XTTSLoader:
         - if local_path is non-empty, try to load from disk
         - else load by model_name from hub
         """
-#        if local_path.strip():
-            # expect local_path to point at a folder that has a full coqui model dump
-#            tts = TTS(model_path=local_path.strip(), gpu=use_gpu)
-#        else:
-#        tts = TTS(model_name=model_name.strip(), gpu=use_gpu)
+        #        if local_path.strip():
+        # expect local_path to point at a folder that has a full coqui model dump
+        #            tts = TTS(model_path=local_path.strip(), gpu=use_gpu)
+        #        else:
+        #        tts = TTS(model_name=model_name.strip(), gpu=use_gpu)
         tts = TTS(model_name="tts_models/multilingual/multi-dataset/xtts_v2", gpu=True)
 
         return (tts,)
@@ -84,7 +85,7 @@ class XTTSGenerateToFile:
 
     def generate_to_file(self, tts_model, text, speaker_wav, language, filename_prefix):
         import json
-        
+
         outdir = folder_paths.get_output_directory()
         os.makedirs(outdir, exist_ok=True)
 
@@ -103,12 +104,8 @@ class XTTSGenerateToFile:
         # Return in ComfyUI audio format - similar to how LoadAudio nodes work
         # ComfyUI expects audio outputs to be in a specific format that includes waveform data
         # For now, we'll return metadata that can be picked up by the history endpoint
-        result = {
-            "filename": filename,
-            "subfolder": "",
-            "type": "output"
-        }
-        
+        result = {"filename": filename, "subfolder": "", "type": "output"}
+
         # Return as a list wrapped in a dict to match ComfyUI's audio output format
         return {"ui": {"audio": [result]}}
 

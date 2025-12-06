@@ -1,0 +1,402 @@
+{% extends "base.html" %}
+
+{% block title %}Audio Moderator - Honeyspeak Builder{% endblock %}
+
+{% block content %}
+<div class="container-fluid mt-4" id="audio-moderator-container">
+  <h1 id="audio-moderator-title">🔊 Audio Moderator</h1>
+  <p class="lead" id="audio-moderator-description">Review and moderate definition audio files using CER/WER scores.</p>
+  
+  <!-- Filter Controls -->
+  <div class="card mb-4" id="filter-card">
+    <div class="card-body">
+      <h5 class="card-title" id="filter-title">Filters</h5>
+      
+      <div class="row" id="filter-row">
+        <!-- Letter Filter -->
+        <div class="col-md-12 mb-3" id="letter-filter-col">
+          <label class="form-label" id="letter-filter-label">Starting Letter</label>
+          <div class="btn-group flex-wrap" role="group" id="letter-filter-group">
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn active" data-letter="" id="letter-all">All</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="-" id="letter-dash">-</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="a" id="letter-a">A</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="b" id="letter-b">B</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="c" id="letter-c">C</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="d" id="letter-d">D</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="e" id="letter-e">E</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="f" id="letter-f">F</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="g" id="letter-g">G</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="h" id="letter-h">H</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="i" id="letter-i">I</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="j" id="letter-j">J</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="k" id="letter-k">K</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="l" id="letter-l">L</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="m" id="letter-m">M</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="n" id="letter-n">N</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="o" id="letter-o">O</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="p" id="letter-p">P</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="q" id="letter-q">Q</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="r" id="letter-r">R</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="s" id="letter-s">S</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="t" id="letter-t">T</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="u" id="letter-u">U</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="v" id="letter-v">V</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="w" id="letter-w">W</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="x" id="letter-x">X</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="y" id="letter-y">Y</button>
+            <button type="button" class="btn btn-outline-primary btn-sm letter-btn" data-letter="z" id="letter-z">Z</button>
+          </div>
+        </div>
+      </div>
+      
+      <div class="row" id="filter-options-row">
+        <!-- Function Label Filter -->
+        <div class="col-md-3 mb-3" id="function-label-filter-col">
+          <label for="functionLabelFilter" class="form-label" id="function-label-filter-label">Part of Speech</label>
+          <select class="form-select" id="functionLabelFilter">
+            <option value="">All</option>
+            <option value="noun">Noun</option>
+            <option value="verb">Verb</option>
+            <option value="adjective">Adjective</option>
+            <option value="adverb">Adverb</option>
+          </select>
+        </div>
+        
+        <!-- Level Filter -->
+        <div class="col-md-3 mb-3" id="level-filter-col">
+          <label for="levelFilter" class="form-label" id="level-filter-label">CEFR Level</label>
+          <select class="form-select" id="levelFilter">
+            <option value="">All</option>
+            <option value="a1">A1</option>
+            <option value="a2">A2</option>
+            <option value="b1">B1</option>
+            <option value="b2">B2</option>
+            <option value="c1">C1</option>
+          </select>
+        </div>
+        
+        <!-- Min CER Filter -->
+        <div class="col-md-3 mb-3" id="min-cer-filter-col">
+          <label for="minCerFilter" class="form-label" id="min-cer-filter-label">Min CER</label>
+          <input type="number" class="form-control" id="minCerFilter" value="0.01" min="0" max="1" step="0.01">
+          <small class="form-text text-muted">Character Error Rate threshold</small>
+        </div>
+        
+        <!-- Min WER Filter -->
+        <div class="col-md-3 mb-3" id="min-wer-filter-col">
+          <label for="minWerFilter" class="form-label" id="min-wer-filter-label">Min WER</label>
+          <input type="number" class="form-control" id="minWerFilter" value="0.01" min="0" max="1" step="0.01">
+          <small class="form-text text-muted">Word Error Rate threshold</small>
+        </div>
+      </div>
+      
+      <div class="row" id="filter-actions-row">
+        <div class="col-md-12" id="filter-actions-col">
+          <button id="applyFiltersBtn" class="btn btn-primary" id="apply-filters-button">Apply Filters</button>
+          <button id="resetFiltersBtn" class="btn btn-secondary" id="reset-filters-button">Reset</button>
+          <button id="scanCacheBtn" class="btn btn-info" id="scan-cache-button">Scan & Cache Audio Directory</button>
+          <span id="filterStatus" class="ms-3"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+  
+  <!-- Results Section -->
+  <div id="resultsSection" class="mb-4">
+    <div class="d-flex justify-content-between align-items-center mb-3" id="results-header">
+      <div id="results-info">
+        <h5 id="results-count">Total: <span id="totalCount">0</span></h5>
+        <small class="text-muted" id="pagination-info">Page <span id="currentPage">1</span> of <span id="totalPages">1</span></small>
+      </div>
+      <div id="pagination-controls">
+        <button id="prevPageBtn" class="btn btn-secondary btn-sm" disabled>Previous</button>
+        <button id="nextPageBtn" class="btn btn-secondary btn-sm" disabled>Next</button>
+      </div>
+    </div>
+    
+    <div id="audioGrid" class="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-3">
+      <!-- Audio cards will be inserted here -->
+    </div>
+    
+    <div class="d-flex justify-content-center mt-4" id="bottom-pagination">
+      <button id="prevPageBtnBottom" class="btn btn-secondary" disabled>Previous</button>
+      <span class="mx-3 align-self-center" id="bottom-pagination-info">Page <span id="currentPageBottom">1</span> of <span id="totalPagesBottom">1</span></span>
+      <button id="nextPageBtnBottom" class="btn btn-secondary" disabled>Next</button>
+    </div>
+  </div>
+  
+  <div id="loadingSpinner" class="text-center my-5 d-none">
+    <div class="spinner-border" role="status">
+      <span class="visually-hidden">Loading...</span>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+$(document).ready(function() {
+  let currentPage = 1;
+  let totalPages = 1;
+  let filters = {
+    letter: '',
+    function_label: '',
+    level: '',
+    min_cer: 0.01,
+    min_wer: 0.01
+  };
+  
+  // Letter filter buttons
+  $('.letter-btn').on('click', function() {
+    $('.letter-btn').removeClass('active');
+    $(this).addClass('active');
+    filters.letter = $(this).data('letter');
+  });
+  
+  // Apply filters
+  $('#applyFiltersBtn').on('click', function() {
+    filters.function_label = $('#functionLabelFilter').val();
+    filters.level = $('#levelFilter').val();
+    filters.min_cer = parseFloat($('#minCerFilter').val());
+    filters.min_wer = parseFloat($('#minWerFilter').val());
+    
+    currentPage = 1;
+    loadAudioDefinitions();
+  });
+  
+  // Reset filters
+  $('#resetFiltersBtn').on('click', function() {
+    $('.letter-btn').removeClass('active');
+    $('#letter-all').addClass('active');
+    $('#functionLabelFilter').val('');
+    $('#levelFilter').val('');
+    $('#minCerFilter').val('0.01');
+    $('#minWerFilter').val('0.01');
+    
+    filters = {
+      letter: '',
+      function_label: '',
+      level: '',
+      min_cer: 0.01,
+      min_wer: 0.01
+    };
+    
+    currentPage = 1;
+    loadAudioDefinitions();
+  });
+  
+  // Scan cache button
+  $('#scanCacheBtn').on('click', function() {
+    const $btn = $(this);
+    $btn.prop('disabled', true);
+    $('#filterStatus').html('<span class="text-info">Scanning audio directory...</span>');
+    
+    $.ajax({
+      url: '/audio_moderator/scan_cache',
+      method: 'POST',
+      success: function(response) {
+        $btn.prop('disabled', false);
+        if (response.success) {
+          $('#filterStatus').html(`<span class="text-success">Cached ${response.count} audio files</span>`);
+        } else {
+          $('#filterStatus').html(`<span class="text-danger">Error: ${response.error}</span>`);
+        }
+      },
+      error: function(xhr) {
+        $btn.prop('disabled', false);
+        let errorMsg = 'Request failed';
+        try {
+          const resp = JSON.parse(xhr.responseText);
+          errorMsg = resp.error || errorMsg;
+        } catch (e) {}
+        $('#filterStatus').html(`<span class="text-danger">Error: ${errorMsg}</span>`);
+      }
+    });
+  });
+  
+  // Pagination
+  $('#prevPageBtn, #prevPageBtnBottom').on('click', function() {
+    if (currentPage > 1) {
+      currentPage--;
+      loadAudioDefinitions();
+    }
+  });
+  
+  $('#nextPageBtn, #nextPageBtnBottom').on('click', function() {
+    if (currentPage < totalPages) {
+      currentPage++;
+      loadAudioDefinitions();
+    }
+  });
+  
+  // Load audio definitions
+  function loadAudioDefinitions() {
+    $('#loadingSpinner').removeClass('d-none');
+    $('#audioGrid').empty();
+    
+    const params = {
+      page: currentPage,
+      letter: filters.letter,
+      function_label: filters.function_label,
+      level: filters.level,
+      min_cer: filters.min_cer,
+      min_wer: filters.min_wer
+    };
+    
+    $.ajax({
+      url: '/audio_moderator/api/audio_definitions',
+      method: 'GET',
+      data: params,
+      success: function(response) {
+        $('#loadingSpinner').addClass('d-none');
+        
+        totalPages = response.total_pages;
+        currentPage = response.current_page;
+        
+        $('#totalCount').text(response.total_count);
+        $('#currentPage, #currentPageBottom').text(currentPage);
+        $('#totalPages, #totalPagesBottom').text(totalPages);
+        
+        // Update pagination buttons
+        $('#prevPageBtn, #prevPageBtnBottom').prop('disabled', currentPage <= 1);
+        $('#nextPageBtn, #nextPageBtnBottom').prop('disabled', currentPage >= totalPages);
+        
+        // Render audio cards
+        response.rows.forEach(function(item) {
+          renderAudioCard(item);
+        });
+        
+        if (response.rows.length === 0) {
+          $('#audioGrid').html('<div class="col-12"><p class="text-muted">No audio definitions found with current filters.</p></div>');
+        }
+      },
+      error: function(xhr) {
+        $('#loadingSpinner').addClass('d-none');
+        let errorMsg = 'Failed to load audio definitions';
+        try {
+          const resp = JSON.parse(xhr.responseText);
+          errorMsg = resp.error || errorMsg;
+        } catch (e) {}
+        $('#audioGrid').html(`<div class="col-12"><div class="alert alert-danger">${errorMsg}</div></div>`);
+      }
+    });
+  }
+  
+  // Render audio card
+  function renderAudioCard(item) {
+    const audioUrl = `/audio_moderator/audio/${item.filename}`;
+    const cardId = `audio-card-${item.uuid}-${item.sid}`;
+    
+    const card = $(`
+      <div class="col" id="${cardId}">
+        <div class="card h-100">
+          <div class="card-body">
+            <h6 class="card-title text-truncate" title="${item.word}">
+              ${item.word}
+              <span class="badge bg-secondary">${item.level || ''}</span>
+              <span class="badge bg-info">${item.function_label || ''}</span>
+            </h6>
+            <p class="card-text small text-muted">UUID: ${item.uuid} | SID: ${item.sid}</p>
+            <p class="card-text small">${item.definition}</p>
+            
+            <div class="audio-container mb-2">
+              <audio controls preload="none" class="w-100 audio-player" data-filename="${item.filename}">
+                <source src="${audioUrl}" type="audio/aac">
+                Your browser does not support the audio element.
+              </audio>
+              <div class="audio-error text-danger small d-none">
+                ❌ Audio file not found
+              </div>
+            </div>
+            
+            <div class="metrics-container small">
+              <div class="row">
+                <div class="col-6">
+                  <strong>CER:</strong> <span class="badge ${item.cer > 0.05 ? 'bg-danger' : 'bg-success'}">${item.cer.toFixed(3)}</span>
+                </div>
+                <div class="col-6">
+                  <strong>WER:</strong> <span class="badge ${item.wer > 0.05 ? 'bg-danger' : 'bg-success'}">${item.wer.toFixed(3)}</span>
+                </div>
+              </div>
+              
+              ${item.reference_text ? `
+              <div class="mt-2">
+                <strong>Expected:</strong><br>
+                <span class="text-muted">${item.reference_text}</span>
+              </div>
+              ` : ''}
+              
+              ${item.asr_text ? `
+              <div class="mt-1">
+                <strong>Transcribed:</strong><br>
+                <span class="text-muted">${item.asr_text}</span>
+              </div>
+              ` : ''}
+            </div>
+            
+            <div class="mt-3">
+              <button class="btn btn-danger btn-sm delete-audio-btn" data-filename="${item.filename}" data-uuid="${item.uuid}" data-sid="${item.sid}">
+                Delete Audio
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `);
+    
+    $('#audioGrid').append(card);
+    
+    // Handle audio loading errors
+    card.find('audio').on('error', function() {
+      $(this).addClass('d-none');
+      card.find('.audio-error').removeClass('d-none');
+    });
+  }
+  
+  // Delete audio handler
+  $(document).on('click', '.delete-audio-btn', function() {
+    const $btn = $(this);
+    const filename = $btn.data('filename');
+    const uuid = $btn.data('uuid');
+    const sid = $btn.data('sid');
+    /*
+    if (!confirm(`Delete audio file: ${filename}?\n\nThis action cannot be undone.`)) {
+      return;
+    }
+    */
+    $btn.prop('disabled', true);
+    
+    $.ajax({
+      url: `/audio_moderator/audio/${filename}`,
+      method: 'DELETE',
+      success: function(response) {
+        if (response.success) {
+          $(`#audio-card-${uuid}-${sid}`).fadeOut(300, function() {
+            $(this).remove();
+            
+            // Update count
+            const currentCount = parseInt($('#totalCount').text());
+            $('#totalCount').text(currentCount - 1);
+          });
+        } else {
+          alert(`Error: ${response.error}`);
+          $btn.prop('disabled', false);
+        }
+      },
+      error: function(xhr) {
+        let errorMsg = 'Failed to delete audio';
+        try {
+          const resp = JSON.parse(xhr.responseText);
+          errorMsg = resp.error || errorMsg;
+        } catch (e) {}
+        alert(`Error: ${errorMsg}`);
+        $btn.prop('disabled', false);
+      }
+    });
+  });
+  
+  // Initial load
+  loadAudioDefinitions();
+});
+</script>
+{% endblock %}

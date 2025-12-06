@@ -7,6 +7,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y \
     ffmpeg \
     imagemagick \
+    g++ \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements and install
@@ -31,5 +32,5 @@ EXPOSE 5002
 
 # Entrypoint
 #CMD ["python", "scripts/app.py"]
-# Use eventlet worker for better Socket.IO compatibility
-CMD ["sh", "-c", "gunicorn -k eventlet -w 1 -b 0.0.0.0:5002 --access-logfile ${STORAGE_DIRECTORY}/logs/gunicorn_access.log --error-logfile ${STORAGE_DIRECTORY}/logs/gunicorn_error.log --log-level info scripts.app:app"]
+# Use default sync worker (no eventlet)
+CMD ["sh", "-c", "gunicorn -w 4 -b 0.0.0.0:5002 --access-logfile ${STORAGE_DIRECTORY}/logs/gunicorn_access.log --error-logfile ${STORAGE_DIRECTORY}/logs/gunicorn_error.log --log-level info scripts.app:app"]

@@ -1,16 +1,16 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: celery
+  name: cpu-celery
 spec:
-  replicas: {{ .Values.celery.replicaCount | default 1 }}
+  replicas: {{ .Values.cpuCelery.replicaCount | default 1 }}
   selector:
     matchLabels:
-      app: celery
+      app: cpu-celery
   template:
     metadata:
       labels:
-        app: celery
+        app: cpu-celery
     spec:
       {{- $ps := .Values.image.pullSecrets }}
       {{- if $ps }}
@@ -30,9 +30,9 @@ spec:
         {{- end }}
       {{- end }}
       containers:
-      - name: celery
+      - name: cpu-celery
         image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-        command: ["sh", "-c", "celery -A scripts.celery_tasks.celery_app worker --loglevel=$CELERYD_LOG_LEVEL --concurrency={{ .Values.celery.concurrency | default 4 }}"]
+        command: ["sh", "-c", "celery -A scripts.celery_tasks.celery_app worker --loglevel=$CELERYD_LOG_LEVEL --pool=prefork --concurrency=2 --queues=cpu"]
         env:
         - name: PYTHONPATH
           value: "/app/scripts"
@@ -73,7 +73,27 @@ spec:
         - name: DEBUG_TIMING
           value: {{ .Values.env.DEBUG_TIMING | default "0" | quote }}
         - name: CELERYD_LOG_LEVEL
-          value: {{ .Values.env.CELERYD_LOG_LEVEL | default "info" | quote }}
+          value: {{ .Values.cpuCelery.logLevel | default "info" | quote }}
+        livenessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - "celery -A scripts.celery_tasks.celery_app inspect ping -d celery@$HOSTNAME"
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - "celery -A scripts.celery_tasks.celery_app inspect ping -d celery@$HOSTNAME"
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
         volumeMounts:
         - name: data
           mountPath: {{ .Values.storage.mountPath | default "/data" }}

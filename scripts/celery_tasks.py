@@ -92,7 +92,145 @@ app.conf.update(
     },
     # Include automod tasks so they're registered with the worker
     include=["scripts.automod"],
+    # Task routing: GPU tasks go to 'gpu' queue, all others go to 'cpu' queue
+    task_routes={
+        "scripts.automod.audio_mod_short": {"queue": "gpu"},
+        "scripts.automod.automod_image": {"queue": "gpu"},
+        "scripts.celery_tasks.generate_definition_audio_task": {"queue": "gpu"},
+        "scripts.celery_tasks.generate_definition_image_task": {"queue": "gpu"},
+        "scripts.celery_tasks.generate_story_audio_task": {"queue": "gpu"},
+        "scripts.celery_tasks.generate_story_image_task": {"queue": "gpu"},
+        "scripts.celery_tasks.generate_word_audio_task": {"queue": "gpu"},
+    },
+    task_default_queue="cpu",
+    task_create_missing_queues=True,
 )
+
+
+# ===== Model Loading Tasks =====
+
+
+@app.task(base=LoggingTask, bind=True)
+def model_loader(self):
+    """
+    Load NeMo Canary ASR model from HuggingFace on worker startup.
+    Uses PostgreSQL advisory lock for coordination across multiple workers.
+
+    Downloads model to STORAGE_DIRECTORY/models/nemo (~2.5GB) and copies to ~/.cache/nemo/
+    for NeMo to discover.
+    """
+    import shutil
+    import psycopg2
+    from huggingface_hub import snapshot_download
+
+    logger.info("[model_loader] Starting NeMo model loading process")
+
+    # Get configuration
+    storage_dir = os.getenv("STORAGE_DIRECTORY", "/data/honeyspeak")
+    model_repo = os.getenv("LLM_REPO_NEMO", "nvidia/canary-qwen-2.5b")
+    hf_token = os.getenv("HF_TOKEN", None)
+
+    # Clean up repo URL if it includes /tree/main
+    if "/tree/main" in model_repo:
+        model_repo = model_repo.split("/tree/main")[0]
+
+    model_cache_dir = Path(storage_dir) / "models" / "nemo"
+    nemo_cache_dir = Path.home() / ".cache" / "nemo"
+
+    # Get PostgreSQL connection for advisory lock
+    pg_conn_string = os.getenv("POSTGRES_CONNECTION")
+    if not pg_conn_string:
+        logger.error("[model_loader] POSTGRES_CONNECTION not set, cannot acquire lock")
+        return {"status": "error", "error": "POSTGRES_CONNECTION not set"}
+
+    conn = None
+    try:
+        # Connect to PostgreSQL and acquire advisory lock
+        conn = psycopg2.connect(pg_conn_string)
+        cursor = conn.cursor()
+
+        logger.info("[model_loader] Acquiring PostgreSQL advisory lock (999998)")
+        cursor.execute("SELECT pg_advisory_lock(999998)")
+
+        try:
+            # Create model cache directory
+            model_cache_dir.mkdir(parents=True, exist_ok=True)
+            logger.info(
+                f"[model_loader] Created/verified model cache dir: {model_cache_dir}"
+            )
+
+            # Check if model is already downloaded to shared storage
+            model_files = list(model_cache_dir.glob("*.nemo"))
+            if not model_files:
+                logger.info(f"[model_loader] Downloading model from {model_repo}")
+                try:
+                    snapshot_download(
+                        repo_id=model_repo,
+                        token=hf_token,
+                        local_dir=str(model_cache_dir),
+                        local_dir_use_symlinks=False,
+                    )
+                    logger.info(f"[model_loader] Model downloaded to {model_cache_dir}")
+                except Exception as e:
+                    logger.error(f"[model_loader] Failed to download model: {e}")
+                    raise
+            else:
+                logger.info(f"[model_loader] Model already exists in {model_cache_dir}")
+
+            # Check if model is in ~/.cache/nemo/, copy if not
+            nemo_cache_files = (
+                list(nemo_cache_dir.glob("*.nemo")) if nemo_cache_dir.exists() else []
+            )
+            if not nemo_cache_files:
+                logger.info(f"[model_loader] Copying model to {nemo_cache_dir}")
+                nemo_cache_dir.mkdir(parents=True, exist_ok=True)
+
+                # Copy all files from model_cache_dir to nemo_cache_dir
+                for item in model_cache_dir.iterdir():
+                    dest = nemo_cache_dir / item.name
+                    if item.is_file():
+                        shutil.copy2(item, dest)
+                        logger.debug(f"[model_loader] Copied {item.name}")
+                    elif item.is_dir():
+                        if dest.exists():
+                            shutil.rmtree(dest)
+                        shutil.copytree(item, dest)
+                        logger.debug(f"[model_loader] Copied directory {item.name}")
+
+                logger.info(f"[model_loader] Model copied to {nemo_cache_dir}")
+            else:
+                logger.info(f"[model_loader] Model already exists in {nemo_cache_dir}")
+
+            logger.info("[model_loader] Model loading complete")
+            return {
+                "status": "success",
+                "model_cache_dir": str(model_cache_dir),
+                "nemo_cache_dir": str(nemo_cache_dir),
+            }
+
+        finally:
+            # Always release the advisory lock
+            logger.info("[model_loader] Releasing PostgreSQL advisory lock (999998)")
+            cursor.execute("SELECT pg_advisory_unlock(999998)")
+            cursor.close()
+
+    except Exception as e:
+        logger.error(f"[model_loader] Exception: {e}")
+        import traceback
+
+        logger.error(f"[model_loader] Traceback: {traceback.format_exc()}")
+        return {"status": "error", "error": str(e)}
+    finally:
+        if conn:
+            conn.close()
+
+
+@app.on_after_finalize.connect
+def setup_model_loader(sender, **kwargs):
+    """Hook to run model_loader when Celery worker starts."""
+    logger.info("[setup_model_loader] Celery worker finalized")
+    # Disabled: Let NeMo download model on first use instead
+    # model_loader.delay()
 
 
 # ===== Dictionary Tasks =====
@@ -213,6 +351,76 @@ def process_wordlist(
         "total_words_in_db": total_count,
         "results": results,
     }
+
+
+@app.task(base=LoggingTask, bind=True)
+def delete_sx_assets(self) -> Dict:
+    """
+    Delete all audio and image assets with 'sx' tag in definitions.
+    Used to clean up assets generated with invalid prompts.
+
+    Returns:
+        Dict with deletion results
+    """
+    logger.info("Deleting all assets with 'sx' tag in definitions")
+
+    try:
+        db = PostgresDictionary()
+        STORAGE_DIRECTORY = os.environ.get("STORAGE_DIRECTORY")
+        asset_dir = Path(STORAGE_DIRECTORY) / "assets_hires"
+
+        scan_asset_directory_to_redis(asset_dir, save_subdirectories=True)
+        asset_list = get_cached_assets()
+        # Find all shortdef entries with 'sx' tag
+        sx_entries = db.execute_fetchall(
+            "SELECT uuid, id FROM shortdef WHERE definition LIKE %s", ("%{sx%",)
+        )
+
+        logger.info(f"Found {len(sx_entries)} shortdef entries with 'sx' tag")
+
+        deleted_files = 0
+        errors = []
+        filenames = []
+        for uuid, sid in sx_entries:
+            for group in ["shortdef", "image"]:
+                if group == "shortdef":
+                    filename = Path("audio") / f"shortdef_{uuid}_{sid}.aac"
+                    if filename in asset_list:
+                        filenames.append(filename)
+                else:
+                    for variant in [0, 1]:
+                        filename = Path("image") / f"image_{uuid}_{sid}_{variant}.png"
+                        if filename in asset_list:
+                            filenames.append(filename)
+
+        for filename in filenames:
+            try:
+                path = Path(filename)
+                path.unlink()  # deletes the file
+                deleted_files += 1
+            except FileNotFoundError:
+                print(f"{filename} does not exist.")
+            except PermissionError:
+                print(f"{filename} - Not allowed to delete this file.")
+
+                logger.info(f"Deleted {filename}")
+            except Exception as e:
+                error_msg = f"Failed to delete assets for {filename}: {e}"
+                logger.error(error_msg)
+
+        return {
+            "status": "success",
+            "entries_processed": len(sx_entries),
+            "total_files_deleted": deleted_files,
+            "errors": errors,
+        }
+
+    except Exception as e:
+        logger.error(f"Error deleting 'sx' assets: {e}")
+        import traceback
+
+        logger.error(traceback.format_exc())
+        return {"status": "error", "error": str(e)}
 
 
 @app.task(base=LoggingTask, bind=True)
@@ -471,20 +679,19 @@ def generate_definition_audio_task(
     self,
     definition: str,
     uuid: str,
-    def_id: int,
+    sid: int,
     output_dir: str,
-    i: int = 0,
     audio_model: str = "comfy-tts",
     audio_voice: str = "alloy",
 ) -> Dict:
-    """Generate audio for a definition."""
+    """Generate audio for a definition. Uses sid (shortdef.id) directly without variants."""
     import time
 
     start_time = time.time()
 
-    logger.info(f"Generating definition audio: {uuid}_{def_id}_{i}")
+    logger.info(f"Generating definition audio: {uuid}_{sid}")
     result = generate_definition_audio(
-        definition, uuid, def_id, output_dir, i, audio_model, audio_voice
+        definition, uuid, sid, output_dir, audio_model, audio_voice
     )
 
     elapsed_time = time.time() - start_time
@@ -811,8 +1018,8 @@ def generate_all_assets(
             for defn in definitions:
                 def_results = {"id": defn.id, "audio_tasks": [], "image_tasks": []}
 
-                # Check definition audio - 1 variant only
-                def_audio_file = f"shortdef_{uuid}_{defn.id}_0.aac"
+                # Check definition audio - no variants (new pattern)
+                def_audio_file = f"shortdef_{uuid}_{defn.id}.aac"
                 if def_audio_file not in existing_files and generate_audio:
                     if len(strip_tags_smart(defn.definition)) < 10:
                         logger.debug(
@@ -820,7 +1027,7 @@ def generate_all_assets(
                         )
                         def_results["audio_tasks"].append(
                             {
-                                "i": 0,
+                                "sid": defn.id,
                                 "status": "skipped",
                                 "reason": "definition_too_short",
                             }
@@ -837,23 +1044,26 @@ def generate_all_assets(
                                 uuid,
                                 defn.id,
                                 os.path.join(output_dir, "audio"),
-                                0,
                                 audio_model,
                                 audio_voice,
                             ),
                             priority=3,
                         )
                         def_results["audio_tasks"].append(
-                            {"i": 0, "task_id": audio_task.id, "status": "queued"}
+                            {
+                                "sid": defn.id,
+                                "task_id": audio_task.id,
+                                "status": "queued",
+                            }
                         )
                     else:
                         def_results["audio_tasks"].append(
-                            {"i": 0, "status": "would_queue"}
+                            {"sid": defn.id, "status": "would_queue"}
                         )
                     tasks_queued += 1
                 else:
                     def_results["audio_tasks"].append(
-                        {"i": 0, "status": "skipped", "reason": "exists"}
+                        {"sid": defn.id, "status": "skipped", "reason": "exists"}
                     )
                     tasks_skipped += 1
 
@@ -1066,7 +1276,7 @@ def package_asset_group(self, letter: str, asset_dir: str, package_dir: str) -> 
             word_pattern = os.path.join(hires_audio_dir, f"word_{letter}*.aac")
             word_files = glob.glob(word_pattern)
 
-            # Pattern: shortdef_{uuid}_{def_id}_{variant}.aac where uuid starts with letter
+            # Pattern: shortdef_{uuid}_{sid}.aac where uuid starts with letter (no variant suffix)
             shortdef_pattern = os.path.join(hires_audio_dir, f"shortdef_{letter}*.aac")
             shortdef_files = glob.glob(shortdef_pattern)
 
@@ -1115,7 +1325,7 @@ def package_asset_group(self, letter: str, asset_dir: str, package_dir: str) -> 
             filename = os.path.basename(filepath)
 
             # Parse filename to extract uuid and other metadata
-            # Patterns: word_{uuid}_0.aac, shortdef_{uuid}_{def_id}_{variant}.aac, image_{uuid}_{def_id}_{variant}.png
+            # Patterns: word_{uuid}_0.aac, shortdef_{uuid}_{sid}.aac, image_{uuid}_{def_id}_{variant}.png
 
             if asset_type == "audio":
                 if filename.startswith("word_"):
@@ -1133,29 +1343,27 @@ def package_asset_group(self, letter: str, asset_dir: str, package_dir: str) -> 
                         results["audio_failed"] += 1
                         continue
                 elif filename.startswith("shortdef_"):
-                    # Accept both shortdef_{uuid}_{def_id}_{variant}.aac and shortdef_{uuid}_{id}.aac
-                    match = re.match(
-                        r"shortdef_([a-f0-9-]+)_(\d+)_(\d+)\.aac", filename
-                    )
+                    # Only accept shortdef_{uuid}_{sid}.aac (no variant suffix) - strict enforcement
+                    match = re.match(r"shortdef_([a-f0-9-]+)_(\d+)\.aac", filename)
                     if match:
                         uuid = match.group(1)
                         assetgroup = "shortdef"
-                        defn_id = int(match.group(2))
-                        variant = int(match.group(3))
+                        defn_id = int(match.group(2))  # This is the sid
+                        variant = 0  # No variants for audio
                     else:
-                        # Try shortdef_{uuid}_{id}.aac (no variant)
-                        match2 = re.match(r"shortdef_([a-f0-9-]+)_(\d+)\.aac", filename)
-                        if match2:
-                            uuid = match2.group(1)
-                            assetgroup = "shortdef"
-                            defn_id = int(match2.group(2))
-                            variant = 0
+                        # Check if it's the old pattern with variant suffix
+                        if re.match(
+                            r"shortdef_([a-f0-9-]+)_(\d+)_(\d+)\.aac", filename
+                        ):
+                            logger.warning(
+                                f"Skipping old-pattern shortdef audio filename (has variant suffix): {filename}. Run migration task to rename."
+                            )
                         else:
                             logger.warning(
                                 f"Failed to parse shortdef audio filename: {filename}"
                             )
-                            results["audio_failed"] += 1
-                            continue
+                        results["audio_failed"] += 1
+                        continue
                 elif filename.startswith("story_"):
                     # story_{uuid}_{paragraph_id}.aac
                     match = re.match(r"story_([a-f0-9-]+)_(\d+)\.aac", filename)
@@ -1907,7 +2115,9 @@ def delete_word_audio(self, asset_dir: str) -> Dict:
     try:
         # Find all word_*.aac files in asset_dir and subdirectories
         for file in all_files:
-            if file.startswith("word_") and file.endswith(".aac"):
+            if file.endswith(".aac") and (
+                file.startswith("word_") or file.startswith("shortdef_")
+            ):
                 file_path = Path(asset_dir) / "audio" / file
                 if file_path.exists():
                     try:
@@ -2682,5 +2892,106 @@ def collect_definitions_with_images_task(
     }
 
 
+@app.task(base=LoggingTask, bind=True)
+def migrate_shortdef_audio_filenames(self) -> Dict:
+    """
+    One-time migration task to rename shortdef audio files from old pattern
+    (shortdef_{uuid}_{sid}_0.aac) to new pattern (shortdef_{uuid}_{sid}.aac).
+
+    Logs all errors and continues processing. Does not stop on individual file errors.
+    """
+    import time
+    import glob
+
+    start_time = time.time()
+    asset_dir = os.getenv("ASSET_DIRECTORY", "/data/honeyspeak/assets_hires")
+    audio_dir = os.path.join(asset_dir, "audio")
+
+    if not os.path.exists(audio_dir):
+        logger.error(f"Audio directory not found: {audio_dir}")
+        return {"status": "error", "error": "Audio directory not found"}
+
+    # Find all old-pattern files
+    old_pattern = os.path.join(audio_dir, "shortdef_*_*_0.aac")
+    old_files = glob.glob(old_pattern)
+
+    logger.info(f"Found {len(old_files)} files to migrate")
+
+    files_renamed = 0
+    files_skipped = 0
+    errors = []
+
+    for i, old_path in enumerate(old_files):
+        # Update progress every 100 files
+        if i > 0 and i % 100 == 0:
+            self.update_state(
+                state="PROGRESS",
+                meta={
+                    "current": i,
+                    "total": len(old_files),
+                    "files_renamed": files_renamed,
+                    "files_skipped": files_skipped,
+                    "errors": len(errors),
+                },
+            )
+
+        filename = os.path.basename(old_path)
+
+        # Parse old pattern: shortdef_{uuid}_{sid}_0.aac
+        match = re.match(r"shortdef_([a-f0-9-]+)_(\d+)_0\.aac", filename)
+        if not match:
+            logger.warning(f"Could not parse filename: {filename}")
+            errors.append({"file": filename, "error": "Failed to parse filename"})
+            files_skipped += 1
+            continue
+
+        uuid = match.group(1)
+        sid = match.group(2)
+
+        # New filename: shortdef_{uuid}_{sid}.aac
+        new_filename = f"shortdef_{uuid}_{sid}.aac"
+        new_path = os.path.join(audio_dir, new_filename)
+
+        # Check if new file already exists
+        if os.path.exists(new_path):
+            logger.warning(f"Target file already exists, skipping: {new_filename}")
+            errors.append({"file": filename, "error": "Target already exists"})
+            files_skipped += 1
+            continue
+
+        # Rename file
+        try:
+            os.rename(old_path, new_path)
+            logger.info(f"Renamed: {filename} -> {new_filename}")
+            files_renamed += 1
+        except Exception as e:
+            logger.error(f"Error renaming {filename}: {e}")
+            errors.append({"file": filename, "error": str(e)})
+            files_skipped += 1
+
+    elapsed_time = time.time() - start_time
+
+    result = {
+        "status": "completed",
+        "total_files": len(old_files),
+        "files_renamed": files_renamed,
+        "files_skipped": files_skipped,
+        "errors": errors,
+        "elapsed_time": elapsed_time,
+    }
+
+    logger.info(
+        f"Migration complete: {files_renamed} renamed, {files_skipped} skipped, "
+        f"{len(errors)} errors, took {elapsed_time:.2f}s"
+    )
+
+    return result
+
+
 # Expose celery app for CLI
 celery_app = app
+
+# Import automod to register its tasks with Celery
+# This must be after celery_app is created to avoid circular imports
+# The automod module imports 'app' from this module, so we import it after 'app' exists
+import automod  # noqa: F401

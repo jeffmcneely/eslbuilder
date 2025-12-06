@@ -1,0 +1,23 @@
+name: Cleanup GHCR honeyspeak-builder
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write  # required so GITHUB_TOKEN can delete package versions
+
+    steps:
+      - name: Delete all tags except 'latest'
+        uses: jenskeiner/ghcr-container-repository-cleanup-action@v1
+        with:
+          owner: jeffmcneely
+          # repository: defaults to current repo; set explicitly if needed
+          package: honeyspeak-builder
+          exclude-tags: '^latest$'   # keep 'latest'
+          keep-n-tagged: 0           # delete all other tagged versions
+          keep-n-untagged: 0         # delete all untagged versions
+          token: ${{ secrets.GITHUB_TOKEN }}
+          dry-run: true              # run once in dry-run mode first
