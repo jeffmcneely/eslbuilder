@@ -31,4 +31,4 @@ jobs:
           delete-untagged: true
 
           # Start with a dry-run so you can see what it *would* delete
-          dry-run: true
+          dry-run: false
