@@ -18,7 +18,7 @@ jobs:
 
           # Repo that owns/builds the image
           owner: jeffmcneely
-          repository: <repo-that-builds-honeyspeak-builder>
+          repository: honeyspeak-builder
 
           # Package name in GHCR
           package: honeyspeak-builder
