@@ -2,6 +2,8 @@ name: Cleanup GHCR honeyspeak-builder
 
 on:
   workflow_dispatch: {}
+permissions:
+  packages: write
 
 jobs:
   cleanup:
