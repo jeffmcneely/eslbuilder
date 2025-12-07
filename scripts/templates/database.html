@@ -38,7 +38,7 @@
                 
                 <div class="row" id="database-actions-row">
                     <div class="col-md-6">
-                        <form method="POST" action="{{ url_for('database_management') }}" id="db-init-form">
+                        <form method="POST" action="{{ url_for('database_routes.database_management') }}" id="db-init-form">
                             <input type="hidden" name="action" value="init">
                             <button type="submit" class="btn btn-primary w-100 mb-2" id="init-database-button"
                                     {% if tables_exist %}disabled{% endif %}>
@@ -51,7 +51,7 @@
                     </div>
                     
                     <div class="col-md-6">
-                        <form method="POST" action="{{ url_for('database_management') }}" id="db-reset-form">
+                        <form method="POST" action="{{ url_for('database_routes.database_management') }}" id="db-reset-form">
                             <input type="hidden" name="action" value="reset">
                             <button type="submit" class="btn btn-danger w-100 mb-2" id="reset-database-button">
                                 <i class="bi bi-database-x"></i> Reset Database
@@ -175,7 +175,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const orig = btn.innerHTML;
             btn.innerHTML = 'Initializing...';
 
-            fetch('/init_database', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            fetch('/database/init', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
                 .then(async (res) => {
                     const data = await res.json().catch(() => ({}));
                     if (!res.ok || (data && data.status === 'error')) {
@@ -210,7 +210,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const orig = btn.innerHTML;
             btn.innerHTML = 'Resetting...';
 
-            fetch('/reset_database', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            fetch('/database/reset', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
                 .then(async (res) => {
                     const data = await res.json().catch(() => ({}));
                     if (!res.ok || (data && data.status === 'error')) {

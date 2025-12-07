@@ -4,34 +4,53 @@
 
 {% block content %}
 <div class="container mt-4">
-  <h1>Health Check</h1>
+  <h1>System Health Check</h1>
+  <p class="text-muted">Verifying all routes, blueprints, and external services</p>
 
   <div class="row">
-    <div class="col-md-6">
-      <h3>API Endpoints</h3>
-      <ul class="list-group">
-        {% for ep, status in results.items() if ep.startswith('/') %}
-        <li class="list-group-item d-flex justify-content-between align-items-center">
-          {{ ep }}
-          {% if status %}
-          <span class="badge bg-success">✅</span>
-          {% else %}
-          <span class="badge bg-danger">❌</span>
-          {% endif %}
-        </li>
-        {% endfor %}
-      </ul>
+    <!-- Left Column: Routes and Blueprints -->
+    <div class="col-md-8">
+      <h3>Routes & Blueprints Status</h3>
+      
+      {% for category, endpoints in results.items() %}
+        {% if endpoints is mapping and category not in ['LOCAL_LLM_URL', 'COMFYUI_SERVER', 'POSTGRES_CONNECTION', 'CELERY_BROKER_URL', 'CELERY_RESULT_BACKEND', 'STORAGE_DIRECTORY', 'DICTIONARY_API_KEY', 'OPENAI_API_KEY', 'DEBUG_TIMING', 'CELERYD_LOG_LEVEL'] %}
+          <div class="card mb-3">
+            <div class="card-header">
+              <strong>{{ category }}</strong>
+            </div>
+            <ul class="list-group list-group-flush">
+              {% for path, info in endpoints.items() %}
+              <li class="list-group-item d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>{{ info.name }}</strong>
+                  <br>
+                  <small class="text-muted">{{ path }}</small>
+                </div>
+                <div class="text-end">
+                  {% if info.status %}
+                  <span class="badge bg-success">✅ OK ({{ info.code }})</span>
+                  {% else %}
+                  <span class="badge bg-danger">❌ Failed ({{ info.code }})</span>
+                  {% endif %}
+                </div>
+              </li>
+              {% endfor %}
+            </ul>
+          </div>
+        {% endif %}
+      {% endfor %}
     </div>
 
-    <div class="col-md-6">
+    <!-- Right Column: External Services and Configuration -->
+    <div class="col-md-4">
       <h3>External Services</h3>
-      <ul class="list-group">
+      <ul class="list-group mb-3">
         <li class="list-group-item d-flex justify-content-between align-items-center">
           LOCAL_LLM_URL
           {% if results.get('LOCAL_LLM_URL') %}
           <span class="badge bg-success">✅</span>
           {% else %}
-          <span class="badge bg-danger">❌</span>
+          <span class="badge bg-warning">⚠️</span>
           {% endif %}
         </li>
         <li class="list-group-item d-flex justify-content-between align-items-center">
@@ -39,15 +58,19 @@
           {% if results.get('COMFYUI_SERVER') %}
           <span class="badge bg-success">✅</span>
           {% else %}
-          <span class="badge bg-danger">❌</span>
+          <span class="badge bg-warning">⚠️</span>
           {% endif %}
         </li>
       </ul>
 
-      <h3>Connections</h3>
-      <ul class="list-group">
+      <h3>Database & Broker</h3>
+      <ul class="list-group mb-3">
         <li class="list-group-item d-flex justify-content-between align-items-center">
-          POSTGRES_CONNECTION
+          <div>
+            PostgreSQL
+            <br>
+            <small class="text-muted">Database connection</small>
+          </div>
           {% if results.get('POSTGRES_CONNECTION') %}
           <span class="badge bg-success">✅</span>
           {% else %}
@@ -55,7 +78,11 @@
           {% endif %}
         </li>
         <li class="list-group-item d-flex justify-content-between align-items-center">
-          CELERY_BROKER_URL ({{ results.get('CELERY_BROKER_URL') or 'unknown' }})
+          <div>
+            Celery Broker
+            <br>
+            <small class="text-muted">{{ results.get('CELERY_BROKER_URL') or 'Not configured' }}</small>
+          </div>
           {% if results.get('CELERY_BROKER_URL') and results['CELERY_BROKER_URL'] != False %}
           <span class="badge bg-success">✅</span>
           {% else %}
@@ -63,7 +90,11 @@
           {% endif %}
         </li>
         <li class="list-group-item d-flex justify-content-between align-items-center">
-          CELERY_RESULT_BACKEND ({{ results.get('CELERY_RESULT_BACKEND') or 'unknown' }})
+          <div>
+            Result Backend
+            <br>
+            <small class="text-muted">{{ results.get('CELERY_RESULT_BACKEND') or 'Not configured' }}</small>
+          </div>
           {% if results.get('CELERY_RESULT_BACKEND') and results['CELERY_RESULT_BACKEND'] != False %}
           <span class="badge bg-success">✅</span>
           {% else %}
@@ -71,7 +102,9 @@
           {% endif %}
         </li>
         <li class="list-group-item d-flex justify-content-between align-items-center">
-          STORAGE_DIRECTORY writable
+          Storage Directory
+          <br>
+          <small class="text-muted">Writable access</small>
           {% if results.get('STORAGE_DIRECTORY') %}
           <span class="badge bg-success">✅</span>
           {% else %}
@@ -80,35 +113,48 @@
         </li>
       </ul>
 
-      <h3>Environment Variables</h3>
-      <ul class="list-group">
+      <h3>API Keys</h3>
+      <ul class="list-group mb-3">
         <li class="list-group-item d-flex justify-content-between align-items-center">
-          DICTIONARY_API_KEY set
+          Dictionary API Key
           {% if results.get('DICTIONARY_API_KEY') %}
           <span class="badge bg-success">✅</span>
           {% else %}
-          <span class="badge bg-danger">❌</span>
+          <span class="badge bg-warning">⚠️</span>
           {% endif %}
         </li>
         <li class="list-group-item d-flex justify-content-between align-items-center">
-          OPENAI_API_KEY set
+          OpenAI API Key
           {% if results.get('OPENAI_API_KEY') %}
           <span class="badge bg-success">✅</span>
           {% else %}
-          <span class="badge bg-danger">❌</span>
+          <span class="badge bg-warning">⚠️</span>
           {% endif %}
         </li>
       </ul>
 
-      <h3>Configuration Values</h3>
+      <h3>Configuration</h3>
       <ul class="list-group">
         <li class="list-group-item d-flex justify-content-between align-items-center">
-          DEBUG_TIMING: {{ results.get('DEBUG_TIMING') }}
+          DEBUG_TIMING
+          <span class="badge bg-info">{{ results.get('DEBUG_TIMING', 'Not set') }}</span>
         </li>
         <li class="list-group-item d-flex justify-content-between align-items-center">
-          CELERYD_LOG_LEVEL: {{ results.get('CELERYD_LOG_LEVEL') }}
+          LOG_LEVEL
+          <span class="badge bg-info">{{ results.get('CELERYD_LOG_LEVEL', 'Not set') }}</span>
         </li>
       </ul>
+    </div>
+  </div>
+
+  <div class="row mt-4">
+    <div class="col-12">
+      <div class="alert alert-info">
+        <strong>Legend:</strong>
+        <span class="badge bg-success">✅ OK</span> = Endpoint accessible and responding
+        <span class="badge bg-danger">❌ Failed</span> = Endpoint not accessible or error
+        <span class="badge bg-warning">⚠️ Warning</span> = Optional service not configured
+      </div>
     </div>
   </div>
 </div>

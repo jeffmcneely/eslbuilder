@@ -4,7 +4,7 @@
 <div class="container mt-4" id="build_stories_container">
     <div class="d-flex justify-content-between align-items-center mb-3">
         <h1 id="page_title">📖 Build Stories</h1>
-        <a href="{{ url_for('view_stories') }}" class="btn btn-outline-primary" id="view-existing-stories-btn">
+        <a href="{{ url_for('story_routes.view_stories') }}" class="btn btn-outline-primary" id="view-existing-stories-btn">
             <i class="bi bi-book"></i> View Existing Stories
         </a>
     </div>
@@ -206,7 +206,7 @@ $(document).ready(function() {
         const numWords = parseInt($('#num_words').val());
         
         $.ajax({
-            url: '/api/choose_words',
+            url: '/stories/api/choose_words',
             method: 'POST',
             contentType: 'application/json',
             data: JSON.stringify({
@@ -258,7 +258,7 @@ $(document).ready(function() {
         const excludeUuids = [...currentWords.nouns, ...currentWords.verbs].map(w => w.uuid);
         
         $.ajax({
-            url: '/api/replace_word',
+            url: '/stories/api/replace_word',
             method: 'POST',
             contentType: 'application/json',
             data: JSON.stringify({
@@ -312,7 +312,7 @@ $(document).ready(function() {
             $('#story_status').text(statusMsg).show();
             
             $.ajax({
-                url: '/api/story_build_llm',
+                url: '/stories/api/build_llm',
                 method: 'POST',
                 contentType: 'application/json',
                 data: JSON.stringify({
@@ -380,7 +380,7 @@ $(document).ready(function() {
         $('#approve_btn').prop('disabled', true).html('<i class="bi bi-hourglass-split"></i> Saving...');
         
         $.ajax({
-            url: '/api/approve_story',
+            url: '/stories/api/approve',
             method: 'POST',
             contentType: 'application/json',
             data: JSON.stringify({

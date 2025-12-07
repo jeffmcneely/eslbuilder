@@ -12,7 +12,7 @@
     <ul id="sqlite-databases-list">
       {% if db_files %}
         {% for f in db_files %}
-          <li><a href="{{ url_for('download_file', filename=f.name) }}">{{ f.name }}</a> ({{ f.stat().st_size | filesizeformat }})</li>
+          <li><a href="{{ url_for('package_routes.download_file', filename=f.name) }}">{{ f.name }}</a> ({{ f.stat().st_size | filesizeformat }})</li>
         {% endfor %}
       {% else %}
         <li>No database files available</li>
@@ -22,7 +22,7 @@
     <ul id="package-files-list">
       {% if pkg_files %}
         {% for f in pkg_files %}
-          <li><a href="{{ url_for('download_file', filename=f.name) }}">{{ f.name }}</a> ({{ f.stat().st_size | filesizeformat }})</li>
+          <li><a href="{{ url_for('package_routes.download_file', filename=f.name) }}">{{ f.name }}</a> ({{ f.stat().st_size | filesizeformat }})</li>
         {% endfor %}
       {% else %}
         <li>No package files available</li>
