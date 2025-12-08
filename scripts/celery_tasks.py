@@ -11,6 +11,7 @@ from typing import Dict, List, Optional
 from celery import Celery, Task
 from celery.utils.log import get_task_logger
 from datetime import datetime
+from scripts.celery_gpu import generate_audio_via_xtts
 from scripts.moderator import scan_asset_directory_to_redis, get_cached_assets
 
 import json
@@ -444,7 +445,7 @@ def generate_word_audio_task(
     logger.info(
         f"[CELERY DEBUG] Created/verified output_dir: {os.path.exists(output_dir)}"
     )
-
+    #                generate_audio_via_xtts(word)
     result = generate_word_audio(word, uuid, output_dir, audio_model, audio_voice)
     logger.info(f"Word audio result: {result['status']}")
 

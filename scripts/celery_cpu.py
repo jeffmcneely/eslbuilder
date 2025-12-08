@@ -288,7 +288,7 @@ def generate_all_assets(
 
     # Progress callback that updates Celery task state
     def progress_callback(current, total, word):
-        update_task_progress(self, current, total, word)
+        update_task_progress(self, current, total, word=word)
 
     # Task callbacks for dispatching GPU tasks
     task_callbacks = {

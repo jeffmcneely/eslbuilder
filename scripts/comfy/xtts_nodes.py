@@ -38,12 +38,43 @@ class XTTSLoader:
         - if local_path is non-empty, try to load from disk
         - else load by model_name from hub
         """
+        import torch
+        from pathlib import Path
+
+        # Set up model cache directory
+        storage_dir = os.getenv("STORAGE_DIRECTORY", "/data/honeyspeak")
+        models_dir = Path(storage_dir) / "models"
+        models_dir.mkdir(parents=True, exist_ok=True)
+
+        # Set environment variables for model caching
+        os.environ["COQUI_TOS_AGREED"] = "1"
+        tts_cache = str(models_dir / "tts")
+        os.environ["TTSDIR"] = tts_cache
+        Path(tts_cache).mkdir(parents=True, exist_ok=True)
+        print(f"Using TTS model cache: {tts_cache}")
+
+        # Set HuggingFace cache for any HF dependencies
+        hf_cache = str(models_dir / "huggingface")
+        os.environ["HF_HOME"] = hf_cache
+        Path(hf_cache).mkdir(parents=True, exist_ok=True)
+
+        # Check CUDA availability
+        cuda_available = torch.cuda.is_available()
+        if use_gpu and not cuda_available:
+            print("GPU requested but CUDA not available, falling back to CPU")
+            use_gpu = False
+
         #        if local_path.strip():
         # expect local_path to point at a folder that has a full coqui model dump
-        #            tts = TTS(model_path=local_path.strip(), gpu=use_gpu)
+        #            tts = TTS(model_path=local_path.strip())
+        #            tts.to("cuda" if use_gpu and cuda_available else "cpu")
         #        else:
-        #        tts = TTS(model_name=model_name.strip(), gpu=use_gpu)
-        tts = TTS(model_name="tts_models/multilingual/multi-dataset/xtts_v2", gpu=True)
+        #        tts = TTS(model_name=model_name.strip())
+        #        tts.to("cuda" if use_gpu and cuda_available else "cpu")
+        tts = TTS(model_name="tts_models/multilingual/multi-dataset/xtts_v2")
+        device = "cuda" if use_gpu and cuda_available else "cpu"
+        print(f"Moving TTS model to device: {device}")
+        tts.to(device)
 
         return (tts,)
 
