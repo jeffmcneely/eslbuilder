@@ -12,7 +12,7 @@ from flask import Blueprint, request, render_template, jsonify
 from libs.pg_dictionary import PostgresDictionary
 
 # Import celery app for task dispatching
-from celery_tasks import celery_app as celery
+from celery_config import celery_app as celery
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -143,7 +143,7 @@ def api_delete_story(story_uuid):
         if success:
             # Enqueue task to delete story audio assets with highest priority
             task = celery.send_task(
-                "scripts.celery_tasks.delete_story_assets_task",
+                "scripts.celery_cpu.delete_story_assets_task",
                 args=[story_uuid],
                 priority=5,
             )
@@ -293,10 +293,10 @@ def api_story_build_llm():
         level_ranges = {
             "a1": "150-250",
             "a2": "150-250",
-            "b1": "200-300",
-            "b2": "200-300",
-            "c1": "300-400",
-            "c2": "300-400",
+            "b1": "250-350",
+            "b2": "250-350",
+            "c1": "350-500",
+            "c2": "350-500",
         }
         word_range = level_ranges.get(level, "150-250")
 
@@ -329,6 +329,9 @@ Write only the story, no additional commentary."""
         is_openai = any(model.startswith(om) for om in openai_models)
 
         import requests
+        from requests.exceptions import Timeout, RequestException
+
+        story = None  # Initialize story variable
 
         if is_openai:
             # Call OpenAI API
@@ -357,27 +360,59 @@ Write only the story, no additional commentary."""
             if not model.startswith("gpt-5"):
                 request_payload["temperature"] = 0.7
 
-            response = requests.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {openai_api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=request_payload,
-                timeout=120,
-            )
-
-            if response.status_code == 200:
-                result = response.json()
-                story = (
-                    result.get("choices", [{}])[0].get("message", {}).get("content", "")
+            try:
+                logger.info(f"Sending request to OpenAI API with model: {model}")
+                response = requests.post(
+                    "https://api.openai.com/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {openai_api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json=request_payload,
+                    timeout=120,
                 )
-            else:
+
+                if response.status_code == 200:
+                    result = response.json()
+                    story = (
+                        result.get("choices", [{}])[0]
+                        .get("message", {})
+                        .get("content", "")
+                    )
+                    logger.info(
+                        f"Successfully received story from OpenAI ({len(story)} chars)"
+                    )
+                else:
+                    logger.error(
+                        f"OpenAI API error: {response.status_code} - {response.text}"
+                    )
+                    return (
+                        jsonify(
+                            {
+                                "success": False,
+                                "error": f"OpenAI API error: {response.status_code} - {response.text}",
+                            }
+                        ),
+                        500,
+                    )
+            except Timeout:
+                logger.error("OpenAI API request timed out after 120 seconds")
                 return (
                     jsonify(
                         {
                             "success": False,
-                            "error": f"OpenAI API error: {response.status_code} - {response.text}",
+                            "error": "OpenAI API request timed out after 120 seconds. Please try again.",
+                        }
+                    ),
+                    504,
+                )
+            except RequestException as e:
+                logger.error(f"OpenAI API request failed: {str(e)}", exc_info=True)
+                return (
+                    jsonify(
+                        {
+                            "success": False,
+                            "error": f"OpenAI API request failed: {str(e)}",
                         }
                     ),
                     500,
@@ -388,25 +423,63 @@ Write only the story, no additional commentary."""
             if not ollama_url.startswith("http"):
                 ollama_url = f"http://{ollama_url}"
 
-            response = requests.post(
-                f"{ollama_url}/api/generate",
-                json={"model": model, "prompt": prompt, "stream": False},
-                timeout=120,
-            )
+            try:
+                logger.info(
+                    f"Sending request to Ollama API at {ollama_url} with model: {model}"
+                )
+                response = requests.post(
+                    f"{ollama_url}/api/generate",
+                    json={"model": model, "prompt": prompt, "stream": False},
+                    timeout=120,
+                )
 
-            if response.status_code == 200:
-                result = response.json()
-                story = result.get("response", "")
-            else:
+                if response.status_code == 200:
+                    result = response.json()
+                    story = result.get("response", "")
+                    logger.info(
+                        f"Successfully received story from Ollama ({len(story)} chars)"
+                    )
+                else:
+                    logger.error(f"Ollama API error: {response.status_code}")
+                    return (
+                        jsonify(
+                            {
+                                "success": False,
+                                "error": f"Ollama API error: {response.status_code}",
+                            }
+                        ),
+                        500,
+                    )
+            except Timeout:
+                logger.error("Ollama API request timed out after 120 seconds")
                 return (
                     jsonify(
                         {
                             "success": False,
-                            "error": f"Ollama API error: {response.status_code}",
+                            "error": "Ollama API request timed out after 120 seconds. Please try again.",
+                        }
+                    ),
+                    504,
+                )
+            except RequestException as e:
+                logger.error(f"Ollama API request failed: {str(e)}", exc_info=True)
+                return (
+                    jsonify(
+                        {
+                            "success": False,
+                            "error": f"Ollama API request failed: {str(e)}",
                         }
                     ),
                     500,
                 )
+
+        # Check if story was generated
+        if story is None:
+            logger.error("Story generation failed: story is None")
+            return (
+                jsonify({"success": False, "error": "Failed to generate story"}),
+                500,
+            )
 
         # Validate that all required words are used
         story_lower = story.lower()
@@ -488,14 +561,14 @@ def api_approve_story():
             # Enqueue story audio generation task
             audio_output_dir = os.path.join(ASSET_DIR, "audio")
             audio_task = celery.send_task(
-                "scripts.celery_tasks.generate_story_audio_task",
+                "scripts.celery_gpu.generate_story_audio_task",
                 args=[story_uuid, None, audio_output_dir, "comfy-tts", "alloy"],
             )
 
             # Enqueue story image generation task
             image_output_dir = os.path.join(ASSET_DIR, "image")
             image_task = celery.send_task(
-                "scripts.celery_tasks.generate_story_image_task",
+                "scripts.celery_gpu.generate_story_image_task",
                 args=[story_uuid, story_text, image_output_dir],
             )
 

@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Import celery app from celery_tasks
-from celery_tasks import celery_app as celery
+from celery_config import celery_app as celery
 
 # Create blueprint
 package_routes = Blueprint("package_routes", __name__, url_prefix="/packages")
@@ -67,7 +67,7 @@ def build_package():
 
         # Enqueue task using send_task with full task name
         task = celery.send_task(
-            "scripts.celery_tasks.package_all_assets",
+            "scripts.celery_cpu.package_all_assets",
             args=[db_path, asset_dir, package_dir],
         )
         flash(f"Packaging started (task id: {task.id})", "info")
@@ -92,10 +92,10 @@ def build_package_db_only():
 
         chain_result = chain(
             celery.signature(
-                "scripts.celery_tasks.export_database_tables",
+                "scripts.celery_cpu.export_database_tables",
             ),
             celery.signature(
-                "scripts.celery_tasks.create_bundle_task",
+                "scripts.celery_cpu.create_bundle_task",
                 kwargs={"package_dir": package_dir},
                 options={"priority": 5},
             ),
@@ -215,7 +215,7 @@ def create_bundle():
     try:
         # Enqueue task using send_task with full task name and highest priority
         task = celery.send_task(
-            "scripts.celery_tasks.create_bundle_task",
+            "scripts.celery_cpu.create_bundle_task",
             kwargs={"package_dir": PACKAGE_DIR},
             priority=5,  # Highest priority (0-5 scale)
         )

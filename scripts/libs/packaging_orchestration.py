@@ -305,7 +305,8 @@ def parse_chord_results(chord_results, package_dir_arg):
     Parse arguments from Celery chord callback vs direct invocation.
 
     Args:
-        chord_results: First arg - could be list (chord results), string (package_dir), or None
+        chord_results: First arg - could be list (chord results), dict (single result),
+                      string (package_dir), or None
         package_dir_arg: Second arg - package_dir if direct invocation
 
     Returns:
@@ -322,6 +323,13 @@ def parse_chord_results(chord_results, package_dir_arg):
         error_count = len(chord_results) - success_count
         logger.info(f"Chord results: {success_count} successful, {error_count} failed")
         return (package_dir_arg, chord_results)
+
+    elif isinstance(chord_results, dict):
+        # Single dict result (e.g., database export only)
+        logger.info(
+            f"Single dict result mode: {chord_results.get('status', 'unknown')}"
+        )
+        return (package_dir_arg, [chord_results])
 
     elif isinstance(chord_results, str):
         # Chord callback mode where package_dir was passed as first positional arg

@@ -18,8 +18,8 @@ from dotenv import load_dotenv
 # Load environment variables
 load_dotenv()
 
-# Import celery app from celery_tasks
-from celery_tasks import celery_app as celery
+# Import celery app from celery_config
+from celery_config import celery_app as celery
 
 # Create blueprint
 migration_routes = Blueprint("migration_routes", __name__, url_prefix="/migration")
@@ -124,7 +124,7 @@ def migration_update_levels():
 
         # Enqueue task
         task = celery.send_task(
-            "scripts.celery_tasks.update_word_levels_from_list",
+            "scripts.celery_cpu.update_word_levels_from_list",
             args=[words, level],
         )
 
@@ -153,7 +153,7 @@ def migration_delete_word_audio():
 
         # Enqueue Celery task
         task = celery.send_task(
-            "scripts.celery_tasks.delete_word_audio", args=[asset_dir]
+            "scripts.celery_cpu.delete_word_audio", args=[asset_dir]
         )
 
         return jsonify(

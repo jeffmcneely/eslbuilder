@@ -4,18 +4,17 @@
 <h1 id="build-assets-title">Build Assets</h1>
 
 <div class="mb-3 text-center">
+    <button id="startImageAutomodBtn" class="btn btn-info btn-lg"  data-bs-toggle="modal" style="border: 3px solid #0dcaf0; box-shadow: 0 0 15px rgba(13, 202, 240, 0.5); border-radius: 10px;" data-bs-target="#imageAutomodModal">Start Image Automoderator</button>
     <a href="{{ url_for('moderator.index') }}" class="btn btn-info btn-lg" id="moderate-images-button" style="border: 3px solid #0dcaf0; box-shadow: 0 0 15px rgba(13, 202, 240, 0.5); border-radius: 10px;">
-        <i class="bi bi-image"></i> Moderate Images
-    </a>
+        <i class="bi bi-image"></i> Image Review    </a>
     <a href="/audio_moderator/" class="btn btn-warning btn-lg" id="moderate-audio-button" style="border: 3px solid #ffc107; box-shadow: 0 0 15px rgba(255, 193, 7, 0.5); border-radius: 10px;">
-        <i class="bi bi-volume-up"></i> Moderate Audio
-    </a>
+        <i class="bi bi-volume-up"></i> Audio Review    </a>
+    <button id="startAudioAutomodBtn" class="btn btn-warning btn-lg" data-bs-toggle="modal" style="border: 3px solid #ffc107; box-shadow: 0 0 15px rgba(255, 193, 7, 0.5); border-radius: 10px;" data-bs-target="#audioAutomodModal">Start Audio Automoderator</button>
+
 </div>
 
 <div class="mb-3" id="automod-controls">
     <h5 id="automod-title">Automated Moderation</h5>
-    <button id="startAudioAutomodBtn" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#audioAutomodModal">Start Audio Automoderator</button>
-    <button id="startImageAutomodBtn" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#imageAutomodModal">Start Image Automoderator</button>
     <div id="automodStatus" class="mt-2"></div>
 </div>
 

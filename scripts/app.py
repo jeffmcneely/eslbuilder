@@ -31,8 +31,10 @@ logger = logging.getLogger(__name__)
 # Load environment variables
 load_dotenv()
 
-# Import celery app from celery_tasks
-from celery_tasks import celery_app as celery
+# Import celery app and task modules
+from celery_config import celery_app as celery
+import celery_gpu  # noqa: F401 - Import to register GPU tasks
+import celery_cpu  # noqa: F401 - Import to register CPU tasks
 
 # Use templates and static folders
 TEMPLATE_DIR = os.path.join(os.path.dirname(__file__), "templates")
@@ -184,6 +186,48 @@ def list_log_files():
     log_files = [f for f in LOGS_DIR.glob("*.log") if f.is_file()]
     txt_files = [f for f in LOGS_DIR.glob("*.txt") if f.is_file()]
     return sorted(log_files + txt_files, key=lambda x: x.stat().st_mtime, reverse=True)
+
+
+def delete_old_logs(days: int = 14):
+    """Delete log files not modified in the last {days} days.
+
+    Args:
+        days: Number of days to keep logs (default: 14)
+
+    Returns:
+        tuple: (deleted_count, deleted_files_list)
+    """
+    import time
+
+    if not LOGS_DIR.exists():
+        return (0, [])
+
+    cutoff_time = time.time() - (days * 24 * 60 * 60)
+    deleted_files = []
+    deleted_count = 0
+
+    # Check both .log and .txt files
+    for log_file in LOGS_DIR.glob("*.log"):
+        if log_file.is_file() and log_file.stat().st_mtime < cutoff_time:
+            try:
+                log_file.unlink()
+                deleted_files.append(log_file.name)
+                deleted_count += 1
+                logger.info(f"Deleted old log file: {log_file.name}")
+            except Exception as e:
+                logger.error(f"Failed to delete {log_file.name}: {e}")
+
+    for txt_file in LOGS_DIR.glob("*.txt"):
+        if txt_file.is_file() and txt_file.stat().st_mtime < cutoff_time:
+            try:
+                txt_file.unlink()
+                deleted_files.append(txt_file.name)
+                deleted_count += 1
+                logger.info(f"Deleted old log file: {txt_file.name}")
+            except Exception as e:
+                logger.error(f"Failed to delete {txt_file.name}: {e}")
+
+    return (deleted_count, deleted_files)
 
 
 # Routes
@@ -407,7 +451,7 @@ def build_dictionary():
 
         # Enqueue task using send_task with full task name
         task = celery.send_task(
-            "scripts.celery_tasks.process_wordlist",
+            "scripts.celery_cpu.process_wordlist",
             args=[words, api_key, level],
         )
         level_msg = f" (level: {level.upper()})" if level != "none" else ""
@@ -579,7 +623,7 @@ def build_dictionary_single():
 
     # Enqueue task for single word using send_task with full task name
     task = celery.send_task(
-        "scripts.celery_tasks.fetch_and_process_word",
+        "scripts.celery_cpu.fetch_and_process_word",
         args=[word, function_label, level, api_key],
     )
     flash(f"Fetching word '{word}' (task id: {task.id})", "info")
@@ -629,7 +673,7 @@ def build_assets():
 
         # Enqueue task using send_task with full task name
         task = celery.send_task(
-            "scripts.celery_tasks.generate_all_assets",
+            "scripts.celery_cpu.generate_all_assets",
             kwargs={
                 "output_dir": output_dir,
                 "generate_audio": generate_audio,
@@ -718,6 +762,7 @@ def task_status(task_id):
 @app.route("/logs")
 def logs():
     """Display list of log files."""
+    delete_old_logs()  # Clean up old logs first
     log_files = list_log_files()
     return render_template("logs.html", log_files=log_files)
 
@@ -813,6 +858,114 @@ def api_celery_clear_queues():
 
     response_data, status_code = clear_celery_queues(celery)
     return jsonify(response_data), status_code
+
+
+@app.route("/build_package_db_only", methods=["POST"])
+def build_package_db_only():
+    """Export database tables only (PostgreSQL -> SQLite) without packaging assets."""
+    from celery import chain
+
+    try:
+        # Chain the tasks: export first, then create bundle after completion
+        chain_result = chain(
+            celery.signature("scripts.celery_cpu.export_database_tables"),
+            celery.signature(
+                "scripts.celery_cpu.create_bundle_task",
+                kwargs={"package_dir": PACKAGE_DIR},
+                options={"priority": 5},
+            ),
+        ).apply_async()
+
+        return jsonify(
+            {
+                "status": "success",
+                "message": "Database export started",
+                "task_id": chain_result.id,
+            }
+        )
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route("/api/package_results")
+def api_package_results():
+    """Get the overall package results (database files and package zips)."""
+    pkg_dir = Path(PACKAGE_DIR)
+    expected_db_files = ["worddb.sqlite", "storydb.sqlite", "testdb.sqlite"]
+    results = []
+    success_count = 0
+
+    # Check DB files
+    for db in expected_db_files:
+        db_path = pkg_dir / db
+        size = db_path.stat().st_size if db_path.exists() else 0
+        status = "success" if size > 0 else "failed"
+        if status == "success":
+            success_count += 1
+        results.append({"name": db, "status": status, "size": size})
+
+    # Check for all package_*.zip files
+    if pkg_dir.exists():
+        for zip_path in pkg_dir.glob("package_*.zip"):
+            if zip_path.is_file():
+                size = zip_path.stat().st_size
+                status = "success" if size > 0 else "failed"
+                if status == "success":
+                    success_count += 1
+                results.append({"name": zip_path.name, "status": status, "size": size})
+
+    total_expected = (
+        len(expected_db_files)
+        + len([f for f in pkg_dir.glob("package_*.zip") if f.is_file()])
+        if pkg_dir.exists()
+        else len(expected_db_files)
+    )
+    summary = f"{success_count} out of {total_expected} succeeded"
+
+    return jsonify({"status": "success", "summary": summary, "results": results})
+
+
+@app.route("/api/package_results/<letter>")
+def api_package_letter_results(letter):
+    """Get individual letter package results from {letter}.json"""
+    # Validate letter is in valid set
+    if letter not in "abcdef0123456789":
+        return jsonify({"status": "error", "error": "Invalid letter"}), 400
+
+    result_file = Path(ASSET_DIR) / f"{letter}.json"
+    if not result_file.exists():
+        return jsonify(
+            {
+                "status": "not_found",
+                "message": f"No results found for letter '{letter}'",
+            }
+        )
+
+    try:
+        with open(result_file, "r") as f:
+            data = json.load(f)
+        return jsonify(data)
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route("/api/download_files")
+def api_download_files():
+    """Get list of available database and package files for download."""
+    pkg_dir = Path(PACKAGE_DIR)
+    db_files = []
+    package_files = []
+
+    if pkg_dir.exists():
+        # Look for *.sqlite files in package directory
+        db_files = [f.name for f in pkg_dir.glob("*.sqlite") if f.is_file()]
+        # Include both package_*.zip and bundle_*.zip files
+        bundle_files = [f.name for f in pkg_dir.glob("bundle_*.zip") if f.is_file()]
+        package_zips = [f.name for f in pkg_dir.glob("package_*.zip") if f.is_file()]
+        # Combine and sort (bundles first, then packages)
+        package_files = sorted(bundle_files) + sorted(package_zips)
+
+    return jsonify({"db_files": db_files, "package_files": package_files})
 
 
 # For Celery CLI discovery

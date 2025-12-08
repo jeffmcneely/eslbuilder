@@ -70,25 +70,91 @@
                 <h5 class="card-title" id="database-statistics-title">Database Statistics</h5>
                 
                 <div class="row" id="statistics-metrics-row">
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <div class="stat-box" id="total-words-stat">
                             <h3>{{ stats.words }}</h3>
                             <p>Total Words</p>
                         </div>
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <div class="stat-box" id="total-definitions-stat">
-                            <h3>{{ stats.definitions }}</h3>
+                            <h3>{{ stats.total_shortdefs }}</h3>
                             <p>Total Definitions</p>
                         </div>
                     </div>
-                    <div class="col-md-4">
-                        <div class="stat-box" id="total-assets-stat">
-                            <h3>{{ stats.assets }}</h3>
-                            <p>Total Assets</p>
+                    <div class="col-md-3">
+                        <div class="stat-box" id="total-stories-stat">
+                            <h3>{{ stats.stories }}</h3>
+                            <p>Total Stories</p>
                         </div>
                     </div>
                 </div>
+                
+                {% if stats.words_by_level %}
+                <h6 class="mt-4" id="words-by-level-title">Words by Level</h6>
+                <div class="table-responsive" id="words-by-level-table-container">
+                    <table class="table table-sm" id="words-by-level-table">
+                        <thead>
+                            <tr>
+                                <th>Level</th>
+                                <th>Count</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for item in stats.words_by_level %}
+                            <tr>
+                                <td><code>{{ item.level }}</code></td>
+                                <td>{{ item.count }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% endif %}
+                
+                {% if stats.stories_by_difficulty %}
+                <h6 class="mt-4" id="stories-by-difficulty-title">Stories by Difficulty</h6>
+                <div class="table-responsive" id="stories-by-difficulty-table-container">
+                    <table class="table table-sm" id="stories-by-difficulty-table">
+                        <thead>
+                            <tr>
+                                <th>Difficulty</th>
+                                <th>Count</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for item in stats.stories_by_difficulty %}
+                            <tr>
+                                <td><code>{{ item.difficulty }}</code></td>
+                                <td>{{ item.count }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% endif %}
+                
+                {% if stats.questions_by_level %}
+                <h6 class="mt-4" id="questions-by-level-title">Questions by Level</h6>
+                <div class="table-responsive" id="questions-by-level-table-container">
+                    <table class="table table-sm" id="questions-by-level-table">
+                        <thead>
+                            <tr>
+                                <th>Level</th>
+                                <th>Count</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for item in stats.questions_by_level %}
+                            <tr>
+                                <td><code>{{ item.level }}</code></td>
+                                <td>{{ item.count }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% endif %}
                 
                 {% if stats.by_package %}
                 <h6 class="mt-4" id="assets-by-package-title">Assets by Package</h6>

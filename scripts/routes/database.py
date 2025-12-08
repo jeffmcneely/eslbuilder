@@ -190,20 +190,69 @@ def database_management():
     # Get statistics if tables exist
     if response_data["tables_exist"]:
         try:
-            db = Dictionary()
+            from libs.pg_dictionary import PostgresDictionary
+
+            db = PostgresDictionary(POSTGRES_CONN)
 
             response_data["stats"] = {
                 "words": db.get_word_count(),
                 "definitions": db.get_shortdef_count(),
-                "assets": db.get_asset_count(),
             }
+
+            # Get total shortdef count
+            try:
+                result = db.execute_fetchone("SELECT COUNT(*) as count FROM shortdef")
+                response_data["stats"]["total_shortdefs"] = (
+                    result["count"] if result else 0
+                )
+            except Exception as e:
+                logger.error(f"Error fetching total_shortdefs: {e}")
+                response_data["stats"]["total_shortdefs"] = 0
+
+            # Get words grouped by level
+            try:
+                results = db.execute_fetchall(
+                    "SELECT level, COUNT(*) AS count FROM words GROUP BY level ORDER BY level"
+                )
+                response_data["stats"]["words_by_level"] = (
+                    [
+                        {"level": row["level"] or "None", "count": row["count"]}
+                        for row in results
+                    ]
+                    if results
+                    else []
+                )
+            except Exception as e:
+                logger.error(f"Error fetching words by level: {e}")
+                response_data["stats"]["words_by_level"] = []
 
             # Try to get story counts
             try:
                 result = db.execute_fetchone("SELECT COUNT(*) as count FROM stories")
                 response_data["stats"]["stories"] = result["count"] if result else 0
-            except:
+            except Exception as e:
+                logger.error(f"Error fetching stories count: {e}")
                 response_data["stats"]["stories"] = 0
+
+            # Get stories grouped by difficulty
+            try:
+                results = db.execute_fetchall(
+                    "SELECT difficulty, COUNT(*) AS count FROM stories GROUP BY difficulty ORDER BY difficulty"
+                )
+                response_data["stats"]["stories_by_difficulty"] = (
+                    [
+                        {
+                            "difficulty": row["difficulty"] or "None",
+                            "count": row["count"],
+                        }
+                        for row in results
+                    ]
+                    if results
+                    else []
+                )
+            except Exception as e:
+                logger.error(f"Error fetching stories by difficulty: {e}")
+                response_data["stats"]["stories_by_difficulty"] = []
 
             try:
                 result = db.execute_fetchone(
@@ -212,8 +261,26 @@ def database_management():
                 response_data["stats"]["story_paragraphs"] = (
                     result["count"] if result else 0
                 )
-            except:
+            except Exception as e:
+                logger.error(f"Error fetching story_paragraphs count: {e}")
                 response_data["stats"]["story_paragraphs"] = 0
+
+            # Get questions grouped by level
+            try:
+                results = db.execute_fetchall(
+                    "SELECT level, COUNT(*) AS count FROM question GROUP BY level ORDER BY level"
+                )
+                response_data["stats"]["questions_by_level"] = (
+                    [
+                        {"level": row["level"] or "None", "count": row["count"]}
+                        for row in results
+                    ]
+                    if results
+                    else []
+                )
+            except Exception as e:
+                logger.error(f"Error fetching questions by level: {e}")
+                response_data["stats"]["questions_by_level"] = []
 
             # Get asset breakdown
             try:
