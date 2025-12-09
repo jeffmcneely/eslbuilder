@@ -161,3 +161,4 @@ See `DEPRECATED_SCRIPTS.md` for detailed migration guide.
 - Do not scan the asset directory on every request. Cache results in Redis.
 - When adding new environment variables, update both `helm/values.yaml` and the Dockerfile as needed.
 - image_score is 0 for a perfect image. Higher is worse.
+- Prefer to avoid using jquery in new code. Use vanilla JS or fetch API instead.

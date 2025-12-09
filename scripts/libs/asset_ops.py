@@ -24,104 +24,14 @@ from .openai_helpers import (
 )
 
 
-import tempfile
-import subprocess
-from typing import Any
-
 logger = logging.getLogger(__name__)
-
-
-def generate_audio_via_xtts(
-    word: str,
-    text: str,
-    output_path: str,
-    speaker_wav: Optional[str] = None,
-    language: str = "en",
-    hf_home: Optional[str] = None,
-    use_gpu: bool = True,
-) -> Dict[str, Any]:
-    """
-    Generate audio using XTTS-v2 and convert to AAC using ffmpeg.
-
-    Args:
-        word: The word text (for logging)
-        text: Text to synthesize
-        output_path: Final output path for AAC file
-        speaker_wav: Optional reference wav for voice cloning
-        language: Language code
-        hf_home: HuggingFace cache directory
-        use_gpu: Use GPU for XTTS and ffmpeg
-
-    Returns:
-        Dict with 'status' and 'file' keys
-    """
-    try:
-        # Set HuggingFace cache dir
-        if hf_home:
-            os.environ["HF_HOME"] = hf_home
-        else:
-            hf_home = os.environ.get("HF_HOME", "/data/honeyspeak/models")
-            os.environ["HF_HOME"] = hf_home
-
-        from TTS.api import TTS
-
-        # Download/load XTTS-v2 model
-        tts_model = TTS(
-            model_name="tts_models/multilingual/multi-dataset/xtts_v2", gpu=use_gpu
-        )
-
-        # Use temp files for WAV and AAC
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as wav_tmp:
-            wav_path = wav_tmp.name
-        with tempfile.NamedTemporaryFile(suffix=".aac", delete=False) as aac_tmp:
-            aac_path = aac_tmp.name
-
-        # Generate WAV audio
-        tts_model.tts_to_file(
-            text=text,
-            speaker_wav=speaker_wav or None,
-            language=language,
-            file_path=wav_path,
-        )
-
-        # Convert WAV to AAC using ffmpeg (try GPU, fallback to CPU)
-        ffmpeg_cmd = [
-            "ffmpeg",
-            "-y",
-            "-i",
-            wav_path,
-            "-c:a",
-            "aac",
-            aac_path,
-        ]
-        try:
-            subprocess.run(
-                ffmpeg_cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-            )
-        except Exception as e:
-            logger.error(f"ffmpeg conversion failed: {e}")
-            return {"status": "error", "file": None, "error": str(e)}
-
-        # Move AAC to final output path
-        os.replace(aac_path, output_path)
-        # Clean up temp WAV
-        try:
-            os.remove(wav_path)
-        except Exception:
-            pass
-
-        logger.info(f"XTTS audio generated and converted to AAC: {output_path}")
-        return {"status": "success", "file": output_path}
-    except Exception as e:
-        logger.error(f"XTTS audio generation failed: {e}")
-        return {"status": "error", "file": None, "error": str(e)}
 
 
 def generate_word_audio(
     word: str,
     uuid: str,
     output_dir: str,
-    audio_model: str = "comfy-tts",
+    audio_model: str = "xtts-v2",
     audio_voice: str = "alloy",
     api_key: Optional[str] = None,
 ) -> Dict[str, str]:
@@ -152,17 +62,23 @@ def generate_word_audio(
 
     logger.info(f"Generating audio for {fname}: '{text}'")
 
-    # Special-case: send to ComfyUI server for the 'comfy-tts' model
-    if audio_model == "comfy-tts":
+    # Special-case: use XTTS-v2 for the 'xtts-v2' model
+    if audio_model == "xtts-v2":
         try:
-            from .comfy import generate_audio_via_comfy
+            from .celery_utils import get_storage_directory
+            import sys
 
-            safe_text = text.replace('"', '\\"').replace("\n", " ").replace("'", "\\'")
-            return generate_audio_via_comfy(
-                word=text, text=safe_text, output_path=fname
+            sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+            from celery_gpu import generate_audio_via_xtts
+
+            storage_dir = get_storage_directory()
+            hf_home = str(storage_dir / "models")
+
+            return generate_audio_via_xtts(
+                word=word, text=text, output_path=fname, hf_home=hf_home, use_gpu=True
             )
         except Exception as e:
-            logger.exception("comfy-tts helper failed: %s", e)
+            logger.exception("xtts-v2 helper failed: %s", e)
             return {"status": "error", "file": fname, "error": str(e)}
 
     client = OpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"))
@@ -194,7 +110,7 @@ def generate_word_audio(
 def generate_story_audio(
     uuid: str,
     output_dir: str,
-    audio_model: str = "comfy-tts",
+    audio_model: str = "xtts-v2",
     audio_voice: str = "alloy",
     api_key: Optional[str] = None,
 ) -> Dict[str, int]:
@@ -232,7 +148,7 @@ def generate_story_audio(
 
     client = (
         OpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"))
-        if audio_model != "comfy-tts"
+        if audio_model != "xtts-v2"
         else None
     )
 
@@ -254,16 +170,20 @@ def generate_story_audio(
 
         logger.info(f"Generating audio for {fname}: '{text[:50]}...'")
 
-        # Special-case: send to ComfyUI server for the 'comfy-tts' model
-        if audio_model == "comfy-tts":
+        # Special-case: use XTTS-v2 for the 'xtts-v2' model
+        if audio_model == "xtts-v2":
             try:
-                from .comfy import generate_audio_via_comfy
+                from .celery_utils import get_storage_directory
+                import sys
 
-                safe_text = (
-                    text.replace('"', '\\"').replace("\n", " ").replace("'", "\\'")
-                )
-                result = generate_audio_via_comfy(
-                    word="", text=safe_text, output_path=fname
+                sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+                from celery_gpu import generate_audio_via_xtts
+
+                storage_dir = get_storage_directory()
+                hf_home = str(storage_dir / "models")
+
+                result = generate_audio_via_xtts(
+                    word="", text=text, output_path=fname, hf_home=hf_home, use_gpu=True
                 )
                 if result["status"] == "success":
                     generated += 1
@@ -273,7 +193,7 @@ def generate_story_audio(
                     skipped += 1
                 continue
             except Exception as e:
-                logger.exception("comfy-tts helper failed: %s", e)
+                logger.exception("xtts-v2 helper failed: %s", e)
                 errors += 1
                 continue
 
@@ -317,7 +237,7 @@ def generate_definition_audio(
     uuid: str,
     sid: int,
     output_dir: str,
-    audio_model: str = "comfy-tts",
+    audio_model: str = "xtts-v2",
     audio_voice: str = "alloy",
     api_key: Optional[str] = None,
 ) -> Dict[str, str]:
@@ -349,41 +269,51 @@ def generate_definition_audio(
 
     logger.info(f"Generating audio for {fname}: '{text[:50]}...'")
 
-    # Special-case: send to ComfyUI server for the 'comfy-tts' model
-    if audio_model == "comfy-tts":
+    # Special-case: use XTTS-v2 for the 'xtts-v2' model
+    if audio_model == "xtts-v2":
         try:
-            from .comfy import generate_audio_via_comfy
+            from .celery_utils import get_storage_directory
+            import sys
 
-            safe_text = text.replace('"', '\\"').replace("\n", " ").replace("'", "\\'")
-            return generate_audio_via_comfy(word="", text=safe_text, output_path=fname)
-        except Exception as e:
-            logger.exception("comfy-tts helper failed: %s", e)
-            return {"status": "error", "file": fname, "error": str(e)}
+            sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+            from celery_gpu import generate_audio_via_xtts
 
-    client = OpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"))
+            storage_dir = get_storage_directory()
+            hf_home = str(storage_dir / "models")
 
-    try:
-        call_openai_audio_streaming(client, audio_model, audio_voice, text, fname)
-        logger.info(f"Successfully created: {fname}")
-        return {"status": "success", "file": fname}
-    except BadRequestError as bre:
-        log_400_error(
-            bre, text, f"definition audio (model={audio_model}, voice={audio_voice})"
-        )
-        logger.error(f"400 error for {fname}: {bre}")
-        return {"status": "error", "file": fname, "error": f"400: {str(bre)}"}
-    except Exception as e:
-        try:
-            audio_bytes = call_openai_audio_non_streaming(
-                client, audio_model, audio_voice, text
+            return generate_audio_via_xtts(
+                word="", text=text, output_path=fname, hf_home=hf_home, use_gpu=True
             )
-            with open(fname, "wb") as f:
-                f.write(audio_bytes)
-            logger.info(f"Successfully created (fallback): {fname}")
+        except Exception as e:
+            logger.exception("xtts-v2 helper failed: %s", e)
+            return {"status": "error", "file": fname, "error": str(e)}
+    else:
+        client = OpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"))
+
+        try:
+            call_openai_audio_streaming(client, audio_model, audio_voice, text, fname)
+            logger.info(f"Successfully created: {fname}")
             return {"status": "success", "file": fname}
-        except Exception as ee:
-            logger.error(f"Error generating audio for {fname}: {ee}")
-            return {"status": "error", "file": fname, "error": str(ee)}
+        except BadRequestError as bre:
+            log_400_error(
+                bre,
+                text,
+                f"definition audio (model={audio_model}, voice={audio_voice})",
+            )
+            logger.error(f"400 error for {fname}: {bre}")
+            return {"status": "error", "file": fname, "error": f"400: {str(bre)}"}
+        except Exception as e:
+            try:
+                audio_bytes = call_openai_audio_non_streaming(
+                    client, audio_model, audio_voice, text
+                )
+                with open(fname, "wb") as f:
+                    f.write(audio_bytes)
+                logger.info(f"Successfully created (fallback): {fname}")
+                return {"status": "success", "file": fname}
+            except Exception as ee:
+                logger.error(f"Error generating audio for {fname}: {ee}")
+                return {"status": "error", "file": fname, "error": str(ee)}
 
 
 def generate_definition_image(

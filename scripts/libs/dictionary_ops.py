@@ -5,7 +5,8 @@ All functions are designed to be called from Celery tasks.
 
 import requests
 import logging
-from typing import Dict, List, Optional, Tuple
+import re
+from typing import Dict, List, Optional, Tuple, Callable
 from .sqlite_dictionary import SQLiteDictionary, Flags
 from datetime import datetime
 import os
@@ -283,3 +284,150 @@ def get_word_count(db_path: str) -> int:
     count = db.get_word_count()
     db.close()
     return count
+
+
+def parse_function_label_abbr(abbr: str) -> str:
+    """
+    Parse function label abbreviation to full name.
+
+    Args:
+        abbr: Abbreviation (e.g., 'n.', 'v.', 'adj.')
+
+    Returns:
+        Full function label name (e.g., 'noun', 'verb', 'adjective')
+    """
+    match abbr:
+        case "n.":
+            return "noun"
+        case "v.":
+            return "verb"
+        case "adj.":
+            return "adjective"
+        case "adv.":
+            return "adverb"
+        case "prep.":
+            return "preposition"
+        case "conj.":
+            return "conjunction"
+        case "interj.":
+            return "interjection"
+        case "pron.":
+            return "pronoun"
+        case _:
+            return abbr
+
+
+def update_word_levels(
+    wordlist: List[str],
+    level: str,
+    progress_callback: Optional[Callable[[int, int, Dict], None]] = None,
+) -> Dict:
+    """
+    Update CEFR levels for existing words based on a wordlist.
+    Uses regex parsing to extract word and function labels.
+
+    Args:
+        wordlist: List of word lines (e.g., "apple n." or "run v.")
+        level: CEFR level to assign (a1, a2, b1, b2, c1, c2)
+        progress_callback: Optional callback(current, total, meta) for progress updates
+
+    Returns:
+        Dict with update results:
+            - status: 'success' or 'error'
+            - words_processed: Number of words processed
+            - words_updated: Number of words successfully updated
+            - words_not_found: Number of words not found in database
+            - not_found_words: List of words not found (limited to 50)
+            - level: The level that was assigned
+            - message: Summary message
+            - error: Error message (if status='error')
+    """
+    from libs.pg_dictionary import PostgresDictionary
+
+    logger.info(f"Updating word levels to '{level}' for {len(wordlist)} words")
+
+    try:
+        db = PostgresDictionary()
+
+        updated_count = 0
+        not_found_count = 0
+        not_found_words = []
+
+        for i, line in enumerate(wordlist):
+            word_text = line.strip()
+            if not word_text:
+                continue
+
+            # Parse word and function labels using regex
+            match = re.match(r"^([a-zA-Z ]+) ([a-z./, ]+)$", word_text)
+            if not match:
+                logger.warning(f"Could not parse line: {word_text}")
+                continue
+
+            word = match.group(1).strip()
+            function_labels_str = match.group(2)
+
+            # Process each function label (split by comma)
+            for function_label_abbr in function_labels_str.split(","):
+                function_label = parse_function_label_abbr(function_label_abbr.strip())
+
+                # Find matching word in database and update its level
+                # Use direct connection management to ensure commit
+                conn = db._get_connection()
+                try:
+                    cursor = conn.cursor()
+                    cursor.execute(
+                        "UPDATE words SET level = %s WHERE word = %s AND functional_label = %s RETURNING uuid",
+                        (level, word, function_label),
+                    )
+                    result = cursor.fetchone()
+                    conn.commit()  # Explicitly commit the transaction
+                    cursor.close()
+                except Exception as e:
+                    conn.rollback()
+                    conn.close()
+                    raise e
+                finally:
+                    conn.close()
+
+                if result:
+                    updated_count += 1
+                    logger.debug(f"Updated: {word} ({function_label}) -> {level}")
+                else:
+                    not_found_count += 1
+                    not_found_words.append(f"{word} ({function_label})")
+                    logger.debug(f"Not found: {word} ({function_label})")
+
+            # Progress callback every 100 words
+            if progress_callback and i % 100 == 0:
+                progress_callback(
+                    i + 1,
+                    len(wordlist),
+                    {
+                        "updated": updated_count,
+                        "not_found": not_found_count,
+                    },
+                )
+
+        logger.info(
+            f"Update complete: {updated_count} updated, {not_found_count} not found"
+        )
+
+        return {
+            "status": "success",
+            "words_processed": len(wordlist),
+            "words_updated": updated_count,
+            "words_not_found": not_found_count,
+            "not_found_words": not_found_words[
+                :50
+            ],  # Limit to first 50 for readability
+            "level": level,
+            "message": f"Successfully updated {updated_count} words to level '{level}'",
+        }
+
+    except Exception as e:
+        logger.error(f"Error updating word levels: {e}")
+        import traceback
+
+        logger.error(traceback.format_exc())
+        return {"status": "error", "error": str(e)}

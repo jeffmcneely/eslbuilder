@@ -26,8 +26,8 @@ import requests
 from dotenv import load_dotenv
 from flask import Blueprint, render_template, jsonify, current_app
 
-# Import Celery app and LoggingTask from celery_tasks
-from celery_tasks import app, LoggingTask
+# Import Celery app and LoggingTask from celery_config
+from celery_config import celery_app as app, LoggingTask
 from scripts.libs.openai_helpers import strip_tags_smart
 
 load_dotenv()
