@@ -63,9 +63,11 @@ def generate_audio_via_xtts(
         # Set HuggingFace cache dir for any HF dependencies
         if hf_home:
             os.environ["HF_HOME"] = hf_home
+            os.environ["TRANSFORMERS_CACHE"] = hf_home
         else:
             hf_home = str(models_dir / "huggingface")
             os.environ["HF_HOME"] = hf_home
+            os.environ["TRANSFORMERS_CACHE"] = hf_home
             Path(hf_home).mkdir(parents=True, exist_ok=True)
 
         from TTS.api import TTS
@@ -92,9 +94,10 @@ def generate_audio_via_xtts(
             aac_path = aac_tmp.name
 
         # Generate WAV audio
+        speaker_wav_path = os.path.join(os.path.dirname(__file__), "sample.wav")
         tts_model.tts_to_file(
             text=text,
-            speaker_wav="sample.wav" or None,
+            speaker_wav=speaker_wav_path,
             language="en",
             file_path=wav_path,
         )

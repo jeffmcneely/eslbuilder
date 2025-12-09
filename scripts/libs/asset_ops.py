@@ -196,7 +196,22 @@ def generate_story_audio(
                 logger.exception("xtts-v2 helper failed: %s", e)
                 errors += 1
                 continue
+        elif audio_model == "comfy-tts":
+            try:
+                from .comfy_tts import generate_audio_via_comfy_tts
 
+                result = generate_audio_via_comfy_tts(text=text, output_path=fname)
+                if result["status"] == "success":
+                    generated += 1
+                elif result["status"] == "error":
+                    errors += 1
+                else:
+                    skipped += 1
+                continue
+            except Exception as e:
+                logger.exception("comfy-tts helper failed: %s", e)
+                errors += 1
+                continue
         # OpenAI API path
         try:
             call_openai_audio_streaming(client, audio_model, audio_voice, text, fname)

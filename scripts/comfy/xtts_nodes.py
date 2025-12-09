@@ -56,6 +56,7 @@ class XTTSLoader:
         # Set HuggingFace cache for any HF dependencies
         hf_cache = str(models_dir / "huggingface")
         os.environ["HF_HOME"] = hf_cache
+        os.environ["TRANSFORMERS_CACHE"] = hf_cache
         Path(hf_cache).mkdir(parents=True, exist_ok=True)
 
         # Check CUDA availability

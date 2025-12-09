@@ -634,7 +634,7 @@ def build_dictionary_single():
 def build_assets():
     # All options from build_assets.py
     #    TTS_MODELS = ["gpt-4o-mini-tts", "tts-1", "tts-1-hd", "comfy-tts", "xtts-v2"]
-    TTS_MODELS = ["xtts-v2"]
+    TTS_MODELS = ["xtts-v2", "comfy-tts"]
     VOICES = [
         "alloy",
         "ash",
