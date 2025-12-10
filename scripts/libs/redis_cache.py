@@ -100,15 +100,14 @@ REDIS_ASSETS_KEY = "moderator:assets:all"
 
 # Allowed image extensions and safe filename pattern
 ALLOWED_EXTS = {".png", ".jpg", ".heic"}
-SAFE_IMAGE_RE = re.compile(r"^image_[0-9a-fA-F\-]+_\d+(?:_\d+)?\.(?:png|jpg|heic)$")
-
+SAFE_IMAGE_RE = re.compile(r"^image_.+\.(?:png|jpg|heic)$")
+AUDIO_RE = re.compile(r"^(?:word|shortdef|story).+\.(?:mp3|wav|m4a|ogg|aac)$")
+IMAGE_RE = re.compile(r"^image_.+\.(?:png|jpg|heic)$")
 # Allowed audio extensions and safe filename patterns
 ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".ogg", ".aac"}
-SAFE_WORD_AUDIO_RE = re.compile(r"^word_[0-9a-fA-F\-]+_0\.(?:mp3|wav|m4a|ogg|aac)$")
-SAFE_DEF_AUDIO_RE = re.compile(
-    r"^shortdef_[0-9a-fA-F\-]+_\d+_\d+\.(?:mp3|wav|m4a|ogg|aac)$"
-)
-SAFE_STORY_AUDIO_RE = re.compile(r"^story_[0-9a-fA-F\-]+_\d+\.(?:mp3|wav|m4a|ogg|aac)$")
+SAFE_WORD_AUDIO_RE = re.compile(r"^word_.+\.(?:mp3|wav|m4a|ogg|aac)$")
+SAFE_DEF_AUDIO_RE = re.compile(r"^shortdef_.+\.(?:mp3|wav|m4a|ogg|aac)$")
+SAFE_STORY_AUDIO_RE = re.compile(r"^story_.+\.(?:mp3|wav|m4a|ogg|aac)$")
 
 
 def scan_asset_directory_to_redis(
@@ -168,13 +167,7 @@ def scan_asset_directory_to_redis(
             if any("temp" in part.lower() for part in path_parts):
                 continue
 
-            if (
-                SAFE_IMAGE_RE.match(asset_path.name)
-                or SAFE_WORD_AUDIO_RE.match(asset_path.name)
-                or SAFE_DEF_AUDIO_RE.match(asset_path.name)
-                or SAFE_STORY_AUDIO_RE.match(asset_path.name)
-            ):
-
+            if IMAGE_RE.match(asset_path.name) or AUDIO_RE.match(asset_path.name):
                 # Store relative path from asset_dir to support subdirectories
                 if save_subdirectories:
                     rel_path = str(asset_path.relative_to(p))
@@ -203,7 +196,7 @@ def scan_asset_directory_to_redis(
     )
 
     # Dump asset_files to log file if log_dir provided
-    if log_dir:
+    if log_dir is not None:
         try:
             timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
             cache_dump_path = os.path.join(log_dir, f"{timestamp}-cache.txt")

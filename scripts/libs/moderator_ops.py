@@ -6,6 +6,7 @@ Extracted from celery_tasks.py to reduce file size.
 import logging
 import time
 import re
+import os
 from pathlib import Path
 from typing import Dict, Optional, List, Tuple, Any
 
@@ -75,7 +76,9 @@ def collect_definitions_with_images(
             logger.info(
                 "[COLLECT_DEFINITIONS] Redis cache empty, scanning asset directory..."
             )
-            scan_asset_directory_to_redis(asset_dir, True)
+            scan_asset_directory_to_redis(
+                asset_dir, True, os.path.join(os.getenv("STORAGE_DIRECTORY"), "logs")
+            )
             try:
                 cache_size = redis.scard(REDIS_ASSETS_KEY)
                 using_redis = cache_size > 0

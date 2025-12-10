@@ -342,7 +342,7 @@ def generate_audio_via_comfy(
             logger.debug(
                 "Node-specific prompt injection failed; falling back to generic injection"
             )
-
+        logger.debug(f"{output_path}")
         payload = {"prompt": payload}
         logger.info(f"Posting TTS payload to ComfyUI at {comfy_server}\n{payload}")
         try:
@@ -467,6 +467,7 @@ def generate_audio_via_comfy(
                 logger.info(
                     f"Transcoded and copied audio from {audio_path} to {output_path}"
                 )
+                logger.debug(f"{safe_text} in {output_path}")
                 return {
                     "status": "success",
                     "file": output_path,

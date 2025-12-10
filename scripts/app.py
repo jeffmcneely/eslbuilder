@@ -202,30 +202,28 @@ def delete_old_logs(days: int = 14):
     if not LOGS_DIR.exists():
         return (0, [])
 
-    cutoff_time = time.time() - (days * 24 * 60 * 60)
+    max_cutoff_time = time.time() - (days * 24 * 60 * 60)
+    max_empty_time = time.time() - (3 * 24 * 60 * 60)  # 3 days for empty files
     deleted_files = []
     deleted_count = 0
 
     # Check both .log and .txt files
-    for log_file in LOGS_DIR.glob("*.log"):
-        if log_file.is_file() and log_file.stat().st_mtime < cutoff_time:
-            try:
-                log_file.unlink()
-                deleted_files.append(log_file.name)
-                deleted_count += 1
-                logger.info(f"Deleted old log file: {log_file.name}")
-            except Exception as e:
-                logger.error(f"Failed to delete {log_file.name}: {e}")
-
-    for txt_file in LOGS_DIR.glob("*.txt"):
-        if txt_file.is_file() and txt_file.stat().st_mtime < cutoff_time:
-            try:
-                txt_file.unlink()
-                deleted_files.append(txt_file.name)
-                deleted_count += 1
-                logger.info(f"Deleted old log file: {txt_file.name}")
-            except Exception as e:
-                logger.error(f"Failed to delete {txt_file.name}: {e}")
+    for log_file in LOGS_DIR.glob("*"):
+        if log_file.suffix not in [".log", ".txt"]:
+            continue
+        if not log_file.is_file():
+            continue
+        if log_file.stat().st_mtime > max_cutoff_time:
+            continue
+        if log_file.stat().st_size == 0 and log_file.stat().st_mtime > max_empty_time:
+            continue
+        try:
+            log_file.unlink()
+            deleted_files.append(log_file.name)
+            deleted_count += 1
+            logger.info(f"Deleted old log file: {log_file.name}")
+        except Exception as e:
+            logger.error(f"Failed to delete {log_file.name}: {e}")
 
     return (deleted_count, deleted_files)
 
@@ -633,8 +631,7 @@ def build_dictionary_single():
 @app.route("/build_assets", methods=["GET", "POST"])
 def build_assets():
     # All options from build_assets.py
-    #    TTS_MODELS = ["gpt-4o-mini-tts", "tts-1", "tts-1-hd", "comfy-tts", "xtts-v2"]
-    TTS_MODELS = ["xtts-v2"]
+    TTS_MODELS = ["gpt-4o-mini-tts", "tts-1", "tts-1-hd", "comfy-tts", "xtts-v2"]
     VOICES = [
         "alloy",
         "ash",
@@ -711,6 +708,10 @@ def build_assets():
     return render_template(
         "build_assets.html",
         tts_models=TTS_MODELS,
+        default_tts_model="comfy-tts",
+        default_tts_voice="alloy",
+        default_image_model="sdxl_turbo",
+        default_image_size="vertical",
         voices=VOICES,
         image_models=IMAGE_MODELS,
         image_sizes=IMAGE_SIZES,

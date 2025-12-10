@@ -645,7 +645,9 @@ def delete_word_audio(self, asset_dir: str) -> Dict:
     from scripts.moderator import scan_asset_directory_to_redis, get_cached_assets
 
     logger.info(f"Starting deletion of word audio files in {asset_dir}")
-    scan_asset_directory_to_redis(asset_dir, False)
+    scan_asset_directory_to_redis(
+        asset_dir, False, os.path.join(os.getenv("STORAGE_DIRECTORY"), "logs")
+    )
     all_files = get_cached_assets()
 
     return delete_word_audio_files(asset_dir, all_files)

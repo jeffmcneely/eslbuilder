@@ -1717,7 +1717,9 @@ def collect_definitions_with_images_task(
             logger.info(
                 f"[COLLECT_DEFINITIONS] Redis cache empty, scanning asset directory..."
             )
-            scan_asset_directory_to_redis(asset_dir, True)
+            scan_asset_directory_to_redis(
+                asset_dir, True, os.path.join(os.getenv("STORAGE_DIRECTORY"), "logs")
+            )
             try:
                 cache_size = redis.scard(REDIS_ASSETS_KEY)
                 using_redis = cache_size > 0

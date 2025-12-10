@@ -13,6 +13,7 @@ from pathlib import Path
 from celery_config import celery_app, LoggingTask
 from libs.celery_utils import get_storage_directory
 from libs.openai_helpers import strip_tags, audio_format
+from libs.comfy import generate_audio_via_comfy
 
 # Import GPU-specific dependencies
 from libs.asset_ops import (
@@ -140,7 +141,7 @@ def generate_word_audio_task(
     word: str,
     uuid: str,
     output_dir: str,
-    audio_model: str = "xtts-v2",
+    audio_model: str = "comfy-tts",
     audio_voice: str = "alloy",
 ) -> Dict:
     """Generate audio for a word using XTTS-v2."""
@@ -172,15 +173,17 @@ def generate_word_audio_task(
     storage_dir = get_storage_directory()
     hf_home = str(storage_dir / "models")
     logger.info(f"Using HF_HOME: {hf_home}")
-
+    if audio_model == "comfy-tts":
+        result = generate_audio_via_comfy(word=word, text=text, output_path=fname)
     # Call XTTS-v2 directly
-    result = generate_audio_via_xtts(
-        word=word,
-        text=text,
-        output_path=fname,
-        hf_home=hf_home,
-        use_gpu=True,
-    )
+    elif audio_model == "xtts-v2":
+        result = generate_audio_via_xtts(
+            word=word,
+            text=text,
+            output_path=fname,
+            hf_home=hf_home,
+            use_gpu=True,
+        )
 
     logger.info(f"Word audio result: {result['status']}")
 

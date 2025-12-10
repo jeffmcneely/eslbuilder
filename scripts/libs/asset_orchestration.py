@@ -42,7 +42,9 @@ def load_existing_assets(output_dir: str, use_redis: bool = True) -> Set[str]:
             )
 
             logger.info("Loading existing assets from Redis cache...")
-            scan_asset_directory_to_redis(output_dir, False)
+            scan_asset_directory_to_redis(
+                output_dir, False, os.path.join(os.getenv("STORAGE_DIRECTORY"), "logs")
+            )
             existing_files = get_cached_assets()
             logger.info(f"Found {len(existing_files)} existing asset files in cache")
             return existing_files
