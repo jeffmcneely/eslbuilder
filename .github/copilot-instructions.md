@@ -2,23 +2,16 @@
 
 This repo builds an ESL dictionary database and related media assets (audio/image), then packages them for an iOS client. **All operations are performed through a Flask web service** running on Kubernetes. **PostgreSQL is used for the active build/development process**, with data exported to **SQLite for production iOS deployment**. The entire project runs on **Kubernetes via Helm** with Flask API, Celery workers, RabbitMQ broker, and Redis backend.
 
-## ⚠️ IMPORTANT: CLI Scripts Are Deprecated
-
-**DO NOT use these CLI scripts - they are DEPRECATED:**
-- ❌ `scripts/build_dictionary.py` - Use Flask API `/build_dictionary` instead
-- ❌ `scripts/build_assets.py` - Use Flask API `/build_assets` instead
-- ❌ `scripts/build_package.py` - Use Flask API `/build_package` instead
-- ❌ `scripts/build_icons.py` - Not integrated (standalone utility only)
-- ❌ `scripts/build_stories.py` - Empty placeholder
 
 **All functionality is in the Flask web service at `http://localhost:5002` (or Kubernetes endpoint).**
 
-See `DEPRECATED_SCRIPTS.md` for detailed migration guide.
 
 ## Active Scripts (Use These)
 
 - ✅ `scripts/app.py` - Flask web application (main entry point)
-- ✅ `scripts/celery_tasks.py` - Celery background tasks
+- ✅ `scripts/app.py` - Flask web application (main entry point)
+- ✅ `scripts/celery_cpu.py` - CPU-bound Celery tasks (dictionary, packaging)
+- ✅ `scripts/celery_gpu.py` - GPU-bound Celery tasks (audio/image generation)
 - ✅ `scripts/moderator.py` - Flask blueprint for image moderation
 - ✅ `scripts/convert_postgres_to_sqlite.py` - Export PostgreSQL → SQLite for iOS
 
@@ -42,10 +35,9 @@ See `DEPRECATED_SCRIPTS.md` for detailed migration guide.
 
 ## Key files and contracts
 - **`libs/pg_dictionary.py`** is authoritative for the PostgreSQL schema and API (build phase).
-  - Tables: `words(uuid PRIMARY KEY)`, `shortdef(UNIQUE(uuid, definition))`, `external_assets(UNIQUE(uuid, assetgroup, sid))` [**DEPRECATED for writes, read-only for legacy views**], `stories`, `story_paragraphs`, `story_words`.
+  - Tables: `words(uuid PRIMARY KEY)`, `shortdef(UNIQUE(uuid, definition))`, `stories`, `story_paragraphs`, `story_words`.
   - Uses connection pooling; all methods get fresh connections from `_get_connection()`.
   - Foreign keys with CASCADE deletes; batch operations for performance.
-  - **IMPORTANT:** `external_assets` table is NO LONGER WRITTEN TO during asset generation or packaging. Asset files are stored directly in the filesystem with predictable naming conventions. The table remains only for backwards compatibility with database stats/query views.
   
 - **`libs/sqlite_dictionary.py`** mirrors the schema for SQLite (packaging phase).
   - PRAGMA: journal_mode=DELETE (avoid WAL/SHM files); foreign_keys=ON with CASCADE deletes.
@@ -53,11 +45,10 @@ See `DEPRECATED_SCRIPTS.md` for detailed migration guide.
     - Word audio: `word_{uuid}_0.{ext}`
     - Definition audio: `shortdef_{uuid}_{id}.{ext}`
     - Definition image: `image_{uuid}_{id}.{ext}`
-  - **DEPRECATED:** `external_assets` table exists in schema but is NOT used for asset tracking. Assets are discovered via filesystem scanning with predictable naming patterns.
 
 - **`scripts/celery_tasks.py`** defines all background tasks:
   - `fetch_word_task`: fetch from dictionary API and persist to PostgreSQL.
-  - `generate_word_audio_task`, `generate_definition_audio_task`, `generate_definition_image_task`: OpenAI asset generation (writes files to filesystem, does NOT write to `external_assets` table).
+  - `generate_word_audio_task`, `generate_definition_audio_task`, `generate_definition_image_task`: OpenAI asset generation (writes files to filesystem).
   - `package_all_assets`: batch packaging (transcode/downscale/zip) using filesystem-based asset discovery.
   - All tasks use `LoggingTask` base class with structured logging to `logs/`.
   - **IMPORTANT:** Asset generation tasks write directly to filesystem with predictable naming; no database tracking of individual assets.
@@ -116,7 +107,6 @@ See `DEPRECATED_SCRIPTS.md` for detailed migration guide.
 - **Use `SQLiteDictionary` methods** only during packaging/export.
 - **All API requests expected to take >1 second MUST run as Celery tasks** using `.delay()` or `.apply_async()`.
 - `add_shortdef` dedupes on `(uuid, definition)`; avoid re-adding identical defs.
-- **`external_assets` table is DEPRECATED for writes.** Asset generation tasks write files directly to filesystem with predictable naming (`word_{uuid}_0.ext`, `shortdef_{uuid}_{id}.ext`, `image_{uuid}_{id}.ext`). The table remains for read-only display in database stats views.
 - **DO NOT call `add_external_asset()` or `add_asset()` methods.** These are deprecated and will generate warnings.
 - Asset discovery during packaging uses filesystem scanning, not database queries.
 - OpenAI 400 errors are logged to Celery task logs (see `logs/` directory).
@@ -149,7 +139,6 @@ See `DEPRECATED_SCRIPTS.md` for detailed migration guide.
 ## When extending
 - New asset types: follow filesystem-based naming conventions (`{type}_{uuid}_{id}.{ext}`); asset discovery happens via filesystem scanning during packaging.
 - Schema changes: update `libs/pg_dictionary.py` first; sync to `libs/sqlite_dictionary.py`; update `docs/sqlite_schema.md`.
-- New long-running operations: add as Celery task in `scripts/celery_tasks.py` with `LoggingTask` base class; invoke via `.delay()` in Flask API.
 - New Flask routes: add to `scripts/app.py` or create a blueprint like `moderator.py`.
 - **DO NOT add new `external_assets` write operations.** The table is deprecated for writes.
 - When editing a HTML page add ID attributes to most elements for easier automated testing.

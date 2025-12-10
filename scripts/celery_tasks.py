@@ -1351,7 +1351,7 @@ def delete_word_audio(self, asset_dir: str) -> Dict:
 @app.task(
     name="scripts.celery_tasks.export_database_tables", base=LoggingTask, bind=True
 )
-def export_database_tables(self, db_path: str, output_dir: str) -> Dict:
+def export_database_tables(self) -> Dict:
     """
     Export PostgreSQL database to three SQLite files: worddb.sqlite, storydb.sqlite, testdb.sqlite.
     Creates databases in a temporary location and moves them to assets_dir after completion.

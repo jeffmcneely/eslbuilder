@@ -344,17 +344,6 @@ def database_management():
                             {"sid": sd.id, "definition": sd.definition}
                         )
 
-                    assets = db.get_external_assets(word.uuid)
-                    for asset in assets:
-                        word_data["assets"].append(
-                            {
-                                "assetgroup": asset.assetgroup,
-                                "sid": asset.sid,
-                                "package": asset.package,
-                                "filename": asset.filename,
-                            }
-                        )
-
                     # Template expects a single object (not a list)
                     response_data["word_data"] = word_data
 

@@ -689,22 +689,6 @@ class PostgresDictionary:
         )
         return [ShortDef.from_row(row) for row in rows]
 
-    def get_external_assets(
-        self, word_uuid: str, assetgroup: Optional[str] = None
-    ) -> List[Asset]:
-        """Get external assets for a word."""
-        if assetgroup:
-            rows = self.execute_fetchall(
-                "SELECT * FROM external_assets WHERE uuid = %s AND assetgroup = %s ORDER BY sid",
-                (word_uuid, assetgroup),
-            )
-        else:
-            rows = self.execute_fetchall(
-                "SELECT * FROM external_assets WHERE uuid = %s ORDER BY assetgroup, sid",
-                (word_uuid,),
-            )
-        return [Asset.from_row(row) for row in rows]
-
     def get_all_words(self, limit: Optional[int] = None) -> List[Word]:
         """Get all words in the dictionary."""
         query = "SELECT * FROM words ORDER BY word"
@@ -722,27 +706,6 @@ class PostgresDictionary:
         """Get the total number of short definitions."""
         row = self.execute_fetchone("SELECT COUNT(*) as count FROM shortdef")
         return row["count"] if row else 0
-
-    def get_asset_count(self) -> int:
-        """Get the total number of external assets."""
-        row = self.execute_fetchone("SELECT COUNT(*) as count FROM external_assets")
-        return row["count"] if row else 0
-
-    def get_asset_count_by_group(self) -> dict:
-        """Get asset counts grouped by assetgroup."""
-        rows = self.execute_fetchall(
-            """SELECT assetgroup, COUNT(*) as count 
-               FROM external_assets 
-               GROUP BY assetgroup"""
-        )
-        return {row["assetgroup"]: row["count"] for row in rows}
-
-    def get_asset_count_by_package(self) -> dict:
-        """Get asset counts grouped by package id."""
-        rows = self.execute_fetchall(
-            "SELECT package, COUNT(*) as count FROM external_assets GROUP BY package"
-        )
-        return {row["package"]: row["count"] for row in rows}
 
     def get_words_with_definitions(self, limit: Optional[int] = None) -> List[tuple]:
         """Get words with their definitions."""
@@ -895,42 +858,6 @@ class PostgresDictionary:
 
         row = self.execute_fetchone(query, tuple(params) if params else None)
         return row["count"] if row else 0
-
-    def get_words_needing_assets(
-        self, assetgroup: str, limit: Optional[int] = None
-    ) -> List[str]:
-        """Get UUIDs of words that don't have a specific asset type."""
-        query = """
-            SELECT DISTINCT w.uuid
-            FROM words w
-            LEFT JOIN external_assets e 
-                ON w.uuid = e.uuid AND e.assetgroup = %s
-            WHERE e.uuid IS NULL
-            ORDER BY w.uuid
-        """
-        if limit:
-            query += f" LIMIT {limit}"
-
-        rows = self.execute_fetchall(query, (assetgroup,))
-        return [row["uuid"] for row in rows]
-
-    def get_definitions_needing_assets(
-        self, assetgroup: str, limit: Optional[int] = None
-    ) -> List[tuple]:
-        """Get (uuid, definition_id) pairs that don't have a specific asset type."""
-        query = """
-            SELECT DISTINCT s.uuid, s.id
-            FROM shortdef s
-            LEFT JOIN external_assets e 
-                ON s.uuid = e.uuid AND e.assetgroup = %s AND e.sid = s.id
-            WHERE e.uuid IS NULL
-            ORDER BY s.uuid, s.id
-        """
-        if limit:
-            query += f" LIMIT {limit}"
-
-        rows = self.execute_fetchall(query, (assetgroup,))
-        return [(row["uuid"], row["id"]) for row in rows]
 
     def batch_add_words(self, words: List[tuple]) -> int:
         """
