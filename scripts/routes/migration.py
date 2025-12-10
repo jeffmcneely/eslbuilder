@@ -145,7 +145,7 @@ def migration_update_levels():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@migration_routes.route("/api/delete_word_audio", methods=["POST"])
+@migration_routes.route("/delete_word_audio", methods=["POST"])
 def migration_delete_word_audio():
     """Delete all word audio files (word_*.aac)."""
     try:
