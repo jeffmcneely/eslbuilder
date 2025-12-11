@@ -38,6 +38,7 @@ def get_audio_definitions(
     min_cer=None,
     min_wer=None,
     use_cache=False,
+    skip_approved=True,
 ):
     """
     Get audio definitions with filtering.
@@ -116,6 +117,7 @@ def get_audio_definitions(
             function_label=function_label,
             min_cer=min_cer,
             min_wer=min_wer,
+            skip_approved=skip_approved,
         )
 
         total_count = db.count_definitions_with_audio_scores(
@@ -124,8 +126,8 @@ def get_audio_definitions(
             function_label=function_label,
             min_cer=min_cer,
             min_wer=min_wer,
+            skip_approved=skip_approved,
         )
-
         total_pages = (total_count + per_page - 1) // per_page
 
         return {
@@ -157,7 +159,7 @@ def api_audio_definitions():
     function_label = request.args.get("function_label")
     min_cer = float(request.args.get("min_cer", 0.01))
     min_wer = float(request.args.get("min_wer", 0.01))
-
+    skip_approved = request.args.get("skip_approved", "true").lower() == "true"
     # Use cache if CER and WER are both 0
     use_cache = min_cer == 0 and min_wer == 0
 
@@ -171,6 +173,7 @@ def api_audio_definitions():
             min_cer=min_cer,
             min_wer=min_wer,
             use_cache=use_cache,
+            skip_approved=skip_approved,
         )
         return jsonify(result)
     except Exception as e:
@@ -253,3 +256,23 @@ def delete_audio(filename):
     except Exception as e:
         logger.exception(f"Error deleting audio file: {filename}")
         return jsonify({"error": str(e)}), 500
+
+
+@audio_moderator_bp.route("/audio/<path:filename>/approve", methods=["POST"])
+def approve_audio(filename):
+    m = re.match(r"^(?:word|shortdef)_([a-f0-9-]+)_(\d+)\.aac$", filename)
+    if m is None:
+        return jsonify({"error": "Invalid filename pattern"}), 400
+    uuid = m.group(1)
+    sid = int(m.group(2))
+    db = PostgresDictionary()
+    try:
+        db.approve_audio_score(uuid, sid)
+    except:
+        logger.exception(
+            f"Error approving audio score: filename:{filename} uuid:{uuid} sid:{sid}"
+        )
+        return jsonify({"error": "Database error"}), 500
+    finally:
+        db.close()
+    return jsonify({"success": True})

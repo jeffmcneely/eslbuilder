@@ -1420,6 +1420,7 @@ class PostgresDictionary:
         function_label: Optional[str] = None,
         min_cer: Optional[float] = None,
         min_wer: Optional[float] = None,
+        skip_approved: bool = False,
     ) -> List[Dict]:
         """
         Get definitions with audio scores, supporting filters.
@@ -1465,6 +1466,9 @@ class PostgresDictionary:
                 if min_wer is not None:
                     where_clauses.append("s.wer >= %s")
                     params.append(min_wer)
+
+                if skip_approved:
+                    where_clauses.append("s.approved = FALSE")
 
                 where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
 
@@ -1528,6 +1532,7 @@ class PostgresDictionary:
         function_label: Optional[str] = None,
         min_cer: Optional[float] = None,
         min_wer: Optional[float] = None,
+        skip_approved: bool = False,
     ) -> int:
         """
         Count definitions with audio scores, supporting filters.
@@ -1571,6 +1576,9 @@ class PostgresDictionary:
                     where_clauses.append("s.wer >= %s")
                     params.append(min_wer)
 
+                if skip_approved:
+                    where_clauses.append("s.approved = FALSE")
+
                 where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
 
                 query = f"""
@@ -1599,6 +1607,28 @@ class PostgresDictionary:
             with conn.cursor() as cursor:
                 cursor.execute(
                     "DELETE FROM dict_tts_asr_scores WHERE uuid = %s AND sid = %s",
+                    (uuid, sid),
+                )
+                conn.commit()
+        finally:
+            self._put_connection(conn)
+
+    def approve_audio_score(self, uuid: str, sid: int):
+        """
+        Mark an audio score as approved (review_required = False).
+
+        Args:
+            uuid: Word UUID
+            sid: Short definition ID
+        """
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """UPDATE dict_tts_asr_scores 
+                       SET review_required = FALSE,
+                       approved = TRUE 
+                       WHERE uuid = %s AND sid = %s""",
                     (uuid, sid),
                 )
                 conn.commit()

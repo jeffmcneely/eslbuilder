@@ -54,6 +54,15 @@ def strip_tags_smart(text: str) -> str:
     text = re.sub(r"\{dx\}.*?\{/dx\}", "", text)
     text = re.sub(r"{sx.+?}", "", text)
     text = re.sub(r",", "", text)
+    # Replace {ldquo} and {rdquo} with double quotes
+    # {ldquo}Kentucky{rdquo} or {ldquo}
+    text = re.sub(r"{ldquo}|{rdquo}", '"', text)
+    # etc.
+    text = re.sub(r"\betc\.", "etcetera.", text)
+    # parentheses
+
+    text = re.sub(r"[()]", "", text)
+
     return text
 
 
