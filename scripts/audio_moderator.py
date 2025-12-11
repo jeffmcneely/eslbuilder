@@ -253,27 +253,3 @@ def delete_audio(filename):
     except Exception as e:
         logger.exception(f"Error deleting audio file: {filename}")
         return jsonify({"error": str(e)}), 500
-
-
-@audio_moderator_bp.route("/scan_cache", methods=["POST"])
-def scan_cache():
-    """Scan audio directory and cache results in Redis"""
-    from scripts.moderator import scan_asset_directory_to_redis
-
-    asset_dir = os.getenv("ASSET_DIRECTORY", "/data/honeyspeak/assets_hires")
-    audio_dir = os.path.join(asset_dir, "audio")
-
-    try:
-        # Scan shortdef audio files only (reject old pattern)
-        pattern = r"^shortdef_[a-f0-9-]+_\d+\.aac$"
-        count = scan_asset_directory_to_redis(
-            redis_client,
-            audio_dir,
-            "audio_moderator:audio:all",
-            pattern,
-            ttl=3600,  # 1 hour
-        )
-        return jsonify({"success": True, "count": count})
-    except Exception as e:
-        logger.exception("Error scanning audio directory")
-        return jsonify({"error": str(e)}), 500

@@ -93,8 +93,7 @@
       <div class="row" id="filter-actions-row">
         <div class="col-md-12" id="filter-actions-col">
           <button id="applyFiltersBtn" class="btn btn-primary" id="apply-filters-button">Apply Filters</button>
-          <button id="resetFiltersBtn" class="btn btn-secondary" id="reset-filters-button">Reset</button>
-          <button id="scanCacheBtn" class="btn btn-info" id="scan-cache-button">Scan & Cache Audio Directory</button>
+          <button id="resetFiltersBtn" class="btn btn-secondary" id="reset-filters-button">Reset Filters</button>
           <span id="filterStatus" class="ms-3"></span>
         </div>
       </div>
@@ -185,34 +184,7 @@ $(document).ready(function() {
     loadAudioDefinitions();
   });
   
-  // Scan cache button
-  $('#scanCacheBtn').on('click', function() {
-    const $btn = $(this);
-    $btn.prop('disabled', true);
-    $('#filterStatus').html('<span class="text-info">Scanning audio directory...</span>');
-    
-    $.ajax({
-      url: '/audio_moderator/scan_cache',
-      method: 'POST',
-      success: function(response) {
-        $btn.prop('disabled', false);
-        if (response.success) {
-          $('#filterStatus').html(`<span class="text-success">Cached ${response.count} audio files</span>`);
-        } else {
-          $('#filterStatus').html(`<span class="text-danger">Error: ${response.error}</span>`);
-        }
-      },
-      error: function(xhr) {
-        $btn.prop('disabled', false);
-        let errorMsg = 'Request failed';
-        try {
-          const resp = JSON.parse(xhr.responseText);
-          errorMsg = resp.error || errorMsg;
-        } catch (e) {}
-        $('#filterStatus').html(`<span class="text-danger">Error: ${errorMsg}</span>`);
-      }
-    });
-  });
+
   
   // Pagination
   $('#prevPageBtn, #prevPageBtnBottom').on('click', function() {
