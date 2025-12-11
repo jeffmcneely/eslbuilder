@@ -107,7 +107,6 @@ This repo builds an ESL dictionary database and related media assets (audio/imag
 - **Use `SQLiteDictionary` methods** only during packaging/export.
 - **All API requests expected to take >1 second MUST run as Celery tasks** using `.delay()` or `.apply_async()`.
 - `add_shortdef` dedupes on `(uuid, definition)`; avoid re-adding identical defs.
-- **DO NOT call `add_external_asset()` or `add_asset()` methods.** These are deprecated and will generate warnings.
 - Asset discovery during packaging uses filesystem scanning, not database queries.
 - OpenAI 400 errors are logged to Celery task logs (see `logs/` directory).
 - Large media folders (`assets_hires`, `assets`, `icons`, `.heif`) are git-ignored by design.
@@ -130,7 +129,6 @@ This repo builds an ESL dictionary database and related media assets (audio/imag
 - `COMFY_OUTPUT_FOLDER`: (Optional) ComfyUI output directory mount
 
 ## Known inconsistencies
-1. **`external_assets` table is deprecated but still exists:** The table schema remains in both PostgreSQL and SQLite databases but is NO LONGER WRITTEN TO. Read-only methods (`get_external_assets`, `get_asset_count`, etc.) still work for legacy database stats views. Write methods (`add_external_asset`, `add_asset`) are deprecated and should not be called.
 2. **Package ID length constraint:** PostgreSQL schema has `CHECK(length(package) = 2)` but package IDs can exceed 2 chars if >260 packages are created. This is moot since the table is no longer written to.
 3. **CLI script references:** Some docstrings and comments still reference CLI workflows (`python build_dictionary.py ...`). These are deprecated; use Flask API + Celery tasks.
 4. **POSTGRES_CONN vs POSTGRES_CONNECTION:** Both env vars are supported for backwards compatibility. Code should standardize on `POSTGRES_CONNECTION`.
@@ -140,7 +138,6 @@ This repo builds an ESL dictionary database and related media assets (audio/imag
 - New asset types: follow filesystem-based naming conventions (`{type}_{uuid}_{id}.{ext}`); asset discovery happens via filesystem scanning during packaging.
 - Schema changes: update `libs/pg_dictionary.py` first; sync to `libs/sqlite_dictionary.py`; update `docs/sqlite_schema.md`.
 - New Flask routes: add to `scripts/app.py` or create a blueprint like `moderator.py`.
-- **DO NOT add new `external_assets` write operations.** The table is deprecated for writes.
 - When editing a HTML page add ID attributes to most elements for easier automated testing.
 - Web pages should use AJAX for any task that is expected to take more than a second.
 - Web pages should return status inline rather than with flash messages for better UX.

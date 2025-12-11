@@ -340,7 +340,6 @@ def package_asset_group(
     """
     Package all assets for a specific letter group (a-f, 0-9).
     Finds hires files matching the letter pattern, encodes them, and packages them.
-    Does NOT write to external_assets table - that table is deprecated.
 
     Args:
         letter: Single character (a-f, 0-9) to filter files by UUID first letter
@@ -550,7 +549,6 @@ def package_all_assets(
     Package all assets by launching 16 parallel tasks for letter groups [a-f, 0-9].
     After all packaging tasks complete, automatically triggers bundle creation.
     Returns task IDs immediately - caller must poll for completion.
-    Does NOT use external_assets table - that table is deprecated.
 
     Returns:
         Dict with task IDs for each letter group

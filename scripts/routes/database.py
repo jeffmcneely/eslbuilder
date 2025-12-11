@@ -460,7 +460,6 @@ def database_stats():
 
         # Get additional table counts
         shortdef_count = 0
-        external_assets_count = 0
         stories_count = 0
         story_paragraphs_count = 0
 
@@ -469,11 +468,6 @@ def database_stats():
                 # For PostgreSQL
                 result = db.execute_query("SELECT COUNT(*) as count FROM shortdef")
                 shortdef_count = result[0]["count"] if result else 0
-
-                result = db.execute_query(
-                    "SELECT COUNT(*) as count FROM external_assets"
-                )
-                external_assets_count = result[0]["count"] if result else 0
 
                 # Try to get story counts (may not exist)
                 try:
@@ -492,7 +486,6 @@ def database_stats():
         stats = {
             "words": word_count,
             "shortdef": shortdef_count,
-            "external_assets": external_assets_count,
             "stories": stories_count,
             "story_paragraphs": story_paragraphs_count,
             "database_type": "PostgreSQL" if POSTGRES_CONN else "SQLite",

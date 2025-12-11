@@ -209,11 +209,6 @@ db = SQLiteDictionary()
 entries = db.get_word("apple")
 for e in entries:
   defs = db.get_shortdefs(e.uuid)
-  # word audio
-  # db.add_asset(e.uuid, "word", 0, pkg, fname)
-  # def audio + image
-  # db.add_asset(e.uuid, "shortdef", defs[0].id, pkg, fname)
-  # db.add_asset(e.uuid, "image", defs[0].id, pkg, fname)
 db.close()
 ```
 
