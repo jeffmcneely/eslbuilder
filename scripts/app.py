@@ -112,6 +112,18 @@ except Exception as e:
 
     traceback.print_exc()
 
+# Register automod blueprint
+try:
+    from automod import automod_bp
+
+    app.register_blueprint(automod_bp, url_prefix="/automod")
+    print("[APP DEBUG] Automod blueprint registered at /automod")
+except Exception as e:
+    print(f"[APP DEBUG] Could not register automod blueprint: {e}")
+    import traceback
+
+    traceback.print_exc()
+
 # Register new route blueprints
 try:
     from routes.tests import test_routes
@@ -137,8 +149,6 @@ except Exception as e:
     import traceback
 
     traceback.print_exc()
-
-# Automod blueprint removed (required SocketIO/WebSockets)
 
 
 # Jinja2 custom filters
