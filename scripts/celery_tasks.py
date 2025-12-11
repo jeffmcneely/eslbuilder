@@ -11,7 +11,11 @@ from typing import Dict, List, Optional
 from celery import Celery, Task
 from celery.utils.log import get_task_logger
 from datetime import datetime
-from scripts.celery_gpu import generate_audio_via_xtts
+from scripts.celery_gpu import (
+    generate_audio_via_xtts,
+    generate_definition_audio,
+    generate_definition_image,
+)
 from scripts.moderator import scan_asset_directory_to_redis, get_cached_assets
 
 import json
@@ -31,10 +35,8 @@ from libs.dictionary_ops import (
     increment_api_usage,
     get_word_count,
 )
-from libs.asset_ops import (
+from scripts.celery_gpu import (
     generate_word_audio,
-    generate_definition_audio,
-    generate_definition_image,
 )
 from libs.package_ops import encode_audio_file, encode_image_file, add_file_to_package
 from libs.dictionary import Dictionary
@@ -456,371 +458,371 @@ def generate_word_audio_task(
     return result
 
 
-@app.task(
-    name="scripts.celery_tasks.generate_definition_audio_task",
-    base=LoggingTask,
-    bind=True,
-)
-def generate_definition_audio_task(
-    self,
-    definition: str,
-    uuid: str,
-    sid: int,
-    output_dir: str,
-    audio_model: str = "comfy-tts",
-    audio_voice: str = "alloy",
-) -> Dict:
-    """Generate audio for a definition. Uses sid (shortdef.id) directly without variants."""
-    import time
+# @app.task(
+#     name="scripts.celery_tasks.generate_definition_audio_task",
+#     base=LoggingTask,
+#     bind=True,
+# )
+# def generate_definition_audio_task(
+#     self,
+#     definition: str,
+#     uuid: str,
+#     sid: int,
+#     output_dir: str,
+#     audio_model: str = "comfy-tts",
+#     audio_voice: str = "alloy",
+# ) -> Dict:
+#     """Generate audio for a definition. Uses sid (shortdef.id) directly without variants."""
+#     import time
 
-    start_time = time.time()
+#     start_time = time.time()
 
-    logger.info(f"Generating definition audio: {uuid}_{sid}")
-    result = generate_definition_audio(
-        definition, uuid, sid, output_dir, audio_model, audio_voice
-    )
+#     logger.info(f"Generating definition audio: {uuid}_{sid}")
+#     result = generate_definition_audio(
+#         definition, uuid, sid, output_dir, audio_model, audio_voice
+#     )
 
-    elapsed_time = time.time() - start_time
-    result["elapsed_time"] = elapsed_time
-    logger.info(
-        f"Definition audio result: {result['status']} (took {elapsed_time:.2f}s)"
-    )
+#     elapsed_time = time.time() - start_time
+#     result["elapsed_time"] = elapsed_time
+#     logger.info(
+#         f"Definition audio result: {result['status']} (took {elapsed_time:.2f}s)"
+#     )
 
-    # Store timing in Redis for estimations
-    try:
-        from celery import current_app
+#     # Store timing in Redis for estimations
+#     try:
+#         from celery import current_app
 
-        redis_client = current_app.broker_connection().channel().client
-        redis_client.lpush("task_times:generate_definition_audio", elapsed_time)
-        redis_client.ltrim(
-            "task_times:generate_definition_audio", 0, 99
-        )  # Keep last 100
-    except Exception as e:
-        logger.debug(f"Could not store timing: {e}")
+#         redis_client = current_app.broker_connection().channel().client
+#         redis_client.lpush("task_times:generate_definition_audio", elapsed_time)
+#         redis_client.ltrim(
+#             "task_times:generate_definition_audio", 0, 99
+#         )  # Keep last 100
+#     except Exception as e:
+#         logger.debug(f"Could not store timing: {e}")
 
-    return result
-
-
-@app.task(
-    name="scripts.celery_tasks.generate_definition_image_task",
-    base=LoggingTask,
-    bind=True,
-)
-def generate_definition_image_task(
-    self,
-    definition: str,
-    uuid: str,
-    def_id: int,
-    output_dir: str,
-    word: str = "",
-    i: int = 0,
-    image_model: str = "gpt-image-1",
-    image_size: str = "vertical",
-) -> Dict:
-    """Generate image for a definition."""
-    import time
-
-    start_time = time.time()
-
-    logger.info(f"Generating definition image: {uuid}_{def_id}_{i}")
-    result = generate_definition_image(
-        definition, uuid, def_id, output_dir, word, i, image_model, image_size
-    )
-
-    elapsed_time = time.time() - start_time
-    result["elapsed_time"] = elapsed_time
-    logger.info(
-        f"Definition image result: {result['status']} (took {elapsed_time:.2f}s)"
-    )
-
-    # Store timing in Redis for estimations
-    try:
-        from celery import current_app
-
-        redis_client = current_app.broker_connection().channel().client
-        redis_client.lpush("task_times:generate_definition_image", elapsed_time)
-        redis_client.ltrim(
-            "task_times:generate_definition_image", 0, 99
-        )  # Keep last 100
-    except Exception as e:
-        logger.debug(f"Could not store timing: {e}")
-
-    return result
+#     return result
 
 
-@app.task(
-    name="scripts.celery_tasks.generate_story_audio_task", base=LoggingTask, bind=True
-)
-def generate_story_audio_task(
-    self,
-    story_uuid: str,
-    output_dir: str,
-    audio_model: str = "comfy-tts",
-    audio_voice: str = "alloy",
-) -> Dict:
-    """Generate audio for all paragraphs of a story."""
-    logger.info(f"Generating story audio: {story_uuid}")
+# @app.task(
+#     name="scripts.celery_tasks.generate_definition_image_task",
+#     base=LoggingTask,
+#     bind=True,
+# )
+# def generate_definition_image_task(
+#     self,
+#     definition: str,
+#     uuid: str,
+#     def_id: int,
+#     output_dir: str,
+#     word: str = "",
+#     i: int = 0,
+#     image_model: str = "gpt-image-1",
+#     image_size: str = "vertical",
+# ) -> Dict:
+#     """Generate image for a definition."""
+#     import time
 
-    from libs import asset_ops
+#     start_time = time.time()
 
-    result = asset_ops.generate_story_audio(
-        story_uuid, output_dir, audio_model, audio_voice
-    )
+#     logger.info(f"Generating definition image: {uuid}_{def_id}_{i}")
+#     result = generate_definition_image(
+#         definition, uuid, def_id, output_dir, word, i, image_model, image_size
+#     )
 
-    logger.info(
-        f"Story audio result: {result['status']} (generated={result['generated']}, skipped={result['skipped']}, errors={result['errors']})"
-    )
-    return result
+#     elapsed_time = time.time() - start_time
+#     result["elapsed_time"] = elapsed_time
+#     logger.info(
+#         f"Definition image result: {result['status']} (took {elapsed_time:.2f}s)"
+#     )
 
+#     # Store timing in Redis for estimations
+#     try:
+#         from celery import current_app
 
-@app.task(
-    name="scripts.celery_tasks.generate_story_image_task", base=LoggingTask, bind=True
-)
-def generate_story_image_task(
-    self, story_uuid: str, story_text: str, output_dir: str
-) -> Dict:
-    """Generate a cover image for a story using ComfyUI."""
-    logger.info(f"Generating story image: {story_uuid}")
+#         redis_client = current_app.broker_connection().channel().client
+#         redis_client.lpush("task_times:generate_definition_image", elapsed_time)
+#         redis_client.ltrim(
+#             "task_times:generate_definition_image", 0, 99
+#         )  # Keep last 100
+#     except Exception as e:
+#         logger.debug(f"Could not store timing: {e}")
 
-    try:
-        from libs.comfy import generate_image_via_comfy
-        from pathlib import Path
-
-        # Ensure output directory exists
-        Path(output_dir).mkdir(parents=True, exist_ok=True)
-
-        # Generate output filename
-        output_path = str(Path(output_dir) / f"story_{story_uuid}.png")
-
-        logger.info(f"Output path: {output_path}")
-
-        # Call ComfyUI to generate image
-        result = generate_image_via_comfy(
-            word=story_text[:100],  # Use first 100 chars as word/title
-            text=story_text,
-            output_path=output_path,
-        )
-
-        logger.info(f"Story image result: {result['status']}")
-
-        if result.get("file"):
-            logger.info(f"Generated story image: {result['file']}")
-
-        return result
-
-    except Exception as e:
-        logger.error(f"Error generating story image for {story_uuid}: {e}")
-        import traceback
-
-        logger.error(traceback.format_exc())
-        return {"status": "error", "story_uuid": story_uuid, "error": str(e)}
+#     return result
 
 
-@app.task(
-    name="scripts.celery_tasks.delete_story_assets_task", base=LoggingTask, bind=True
-)
-def delete_story_assets_task(self, story_uuid: str) -> Dict:
-    """Delete all audio assets for a story."""
-    logger.info(f"Deleting story assets: {story_uuid}")
+# @app.task(
+#     name="scripts.celery_tasks.generate_story_audio_task", base=LoggingTask, bind=True
+# )
+# def generate_story_audio_task(
+#     self,
+#     story_uuid: str,
+#     output_dir: str,
+#     audio_model: str = "comfy-tts",
+#     audio_voice: str = "alloy",
+# ) -> Dict:
+#     """Generate audio for all paragraphs of a story."""
+#     logger.info(f"Generating story audio: {story_uuid}")
 
-    try:
-        # Get asset directory from environment
-        asset_dir = os.getenv(
-            "ASSET_DIRECTORY",
-            os.path.join(
-                os.getenv("STORAGE_DIRECTORY", str(Path(__file__).parent.parent)),
-                "assets_hires",
-            ),
-        )
-        audio_dir = os.path.join(asset_dir, "audio")
+#     from libs import asset_ops
 
-        logger.info(f"Asset directory: {asset_dir}")
-        logger.info(f"Audio directory: {audio_dir}")
+#     result = asset_ops.generate_story_audio(
+#         story_uuid, output_dir, audio_model, audio_voice
+#     )
 
-        if not os.path.exists(audio_dir):
-            logger.warning(f"Audio directory does not exist: {audio_dir}")
-            return {
-                "status": "success",
-                "story_uuid": story_uuid,
-                "deleted_files": 0,
-                "message": "Audio directory does not exist",
-            }
-
-        # Find all story audio files matching pattern: story_{uuid}_*.aac
-        import glob
-
-        pattern = os.path.join(audio_dir, f"story_{story_uuid}_*.aac")
-        story_files = glob.glob(pattern)
-
-        logger.info(f"Found {len(story_files)} story audio files to delete")
-
-        deleted_count = 0
-        errors = []
-
-        for file_path in story_files:
-            try:
-                os.remove(file_path)
-                filename = os.path.basename(file_path)
-                logger.info(f"Deleted story audio file: {filename}")
-                deleted_count += 1
-            except Exception as e:
-                error_msg = f"Failed to delete {file_path}: {e}"
-                logger.error(error_msg)
-                errors.append(error_msg)
-
-        result = {
-            "status": "success",
-            "story_uuid": story_uuid,
-            "deleted_files": deleted_count,
-            "errors": errors,
-        }
-
-        logger.info(f"Story asset deletion complete: {deleted_count} files deleted")
-        return result
-
-    except Exception as e:
-        logger.error(f"Error deleting story assets for {story_uuid}: {e}")
-        import traceback
-
-        logger.error(traceback.format_exc())
-        return {"status": "error", "story_uuid": story_uuid, "error": str(e)}
+#     logger.info(
+#         f"Story audio result: {result['status']} (generated={result['generated']}, skipped={result['skipped']}, errors={result['errors']})"
+#     )
+#     return result
 
 
-@app.task(name="scripts.celery_tasks.generate_all_assets", base=LoggingTask, bind=True)
-def generate_all_assets(
-    self,
-    output_dir: str,
-    generate_audio: bool = True,
-    generate_images: bool = True,
-    generate_story_audio: bool = True,
-    audio_model: str = "comfy-tts",
-    audio_voice: str = "alloy",
-    image_model: str = "gpt-image-1",
-    image_size: str = "vertical",
-    limit: int = 0,
-    dry_run: bool = False,
-) -> Dict:
-    """
-    Generate all assets for all words in database.
+# @app.task(
+#     name="scripts.celery_tasks.generate_story_image_task", base=LoggingTask, bind=True
+# )
+# def generate_story_image_task(
+#     self, story_uuid: str, story_text: str, output_dir: str
+# ) -> Dict:
+#     """Generate a cover image for a story using ComfyUI."""
+#     logger.info(f"Generating story image: {story_uuid}")
 
-    This is a thin wrapper around asset_orchestration.orchestrate_asset_generation().
-    The orchestration module handles all CPU logic; this task just provides
-    the Celery task interface and progress tracking.
+#     try:
+#         from libs.comfy import generate_image_via_comfy
+#         from pathlib import Path
 
-    Args:
-        limit: Number of words to process (0 = unlimited)
-        dry_run: If True, only plan without executing
+#         # Ensure output directory exists
+#         Path(output_dir).mkdir(parents=True, exist_ok=True)
 
-    Returns:
-        Dict with overall results
-    """
-    from libs.asset_orchestration import orchestrate_asset_generation
+#         # Generate output filename
+#         output_path = str(Path(output_dir) / f"story_{story_uuid}.png")
 
-    # Progress callback that updates Celery task state
-    def progress_callback(current, total, word):
-        self.update_state(
-            state="PROGRESS",
-            meta={"current": current, "total": total, "word": word},
-        )
-        logger.info(f"Progress: {current:6}/{total:6} - {word:<20}")
+#         logger.info(f"Output path: {output_path}")
 
-    # Task callbacks for dispatching GPU tasks
-    task_callbacks = {
-        "generate_word_audio_task": generate_word_audio_task,
-        "generate_definition_audio_task": generate_definition_audio_task,
-        "generate_definition_image_task": generate_definition_image_task,
-        "generate_story_audio_task": generate_story_audio_task,
-    }
+#         # Call ComfyUI to generate image
+#         result = generate_image_via_comfy(
+#             word=story_text[:100],  # Use first 100 chars as word/title
+#             text=story_text,
+#             output_path=output_path,
+#         )
 
-    # Call orchestration library
-    result_dict = orchestrate_asset_generation(
-        output_dir=output_dir,
-        generate_audio=generate_audio,
-        generate_images=generate_images,
-        generate_story_audio=generate_story_audio,
-        audio_model=audio_model,
-        audio_voice=audio_voice,
-        image_model=image_model,
-        image_size=image_size,
-        limit=limit,
-        dry_run=dry_run,
-        task_callbacks=task_callbacks,
-        progress_callback=progress_callback,
-    )
+#         logger.info(f"Story image result: {result['status']}")
 
-    # Save dry run results to file
-    if dry_run:
-        dry_run_file = LOGS_DIR / "dry_run.json"
-        try:
-            with open(dry_run_file, "w") as f:
-                json.dump(result_dict, f, indent=2)
-            logger.info(f"Dry run results saved to {dry_run_file}")
-        except Exception as e:
-            logger.error(f"Failed to save dry run results: {e}")
+#         if result.get("file"):
+#             logger.info(f"Generated story image: {result['file']}")
 
-    return result_dict
+#         return result
+
+#     except Exception as e:
+#         logger.error(f"Error generating story image for {story_uuid}: {e}")
+#         import traceback
+
+#         logger.error(traceback.format_exc())
+#         return {"status": "error", "story_uuid": story_uuid, "error": str(e)}
+
+
+# @app.task(
+#     name="scripts.celery_tasks.delete_story_assets_task", base=LoggingTask, bind=True
+# )
+# def delete_story_assets_task(self, story_uuid: str) -> Dict:
+#     """Delete all audio assets for a story."""
+#     logger.info(f"Deleting story assets: {story_uuid}")
+
+#     try:
+#         # Get asset directory from environment
+#         asset_dir = os.getenv(
+#             "ASSET_DIRECTORY",
+#             os.path.join(
+#                 os.getenv("STORAGE_DIRECTORY", str(Path(__file__).parent.parent)),
+#                 "assets_hires",
+#             ),
+#         )
+#         audio_dir = os.path.join(asset_dir, "audio")
+
+#         logger.info(f"Asset directory: {asset_dir}")
+#         logger.info(f"Audio directory: {audio_dir}")
+
+#         if not os.path.exists(audio_dir):
+#             logger.warning(f"Audio directory does not exist: {audio_dir}")
+#             return {
+#                 "status": "success",
+#                 "story_uuid": story_uuid,
+#                 "deleted_files": 0,
+#                 "message": "Audio directory does not exist",
+#             }
+
+#         # Find all story audio files matching pattern: story_{uuid}_*.aac
+#         import glob
+
+#         pattern = os.path.join(audio_dir, f"story_{story_uuid}_*.aac")
+#         story_files = glob.glob(pattern)
+
+#         logger.info(f"Found {len(story_files)} story audio files to delete")
+
+#         deleted_count = 0
+#         errors = []
+
+#         for file_path in story_files:
+#             try:
+#                 os.remove(file_path)
+#                 filename = os.path.basename(file_path)
+#                 logger.info(f"Deleted story audio file: {filename}")
+#                 deleted_count += 1
+#             except Exception as e:
+#                 error_msg = f"Failed to delete {file_path}: {e}"
+#                 logger.error(error_msg)
+#                 errors.append(error_msg)
+
+#         result = {
+#             "status": "success",
+#             "story_uuid": story_uuid,
+#             "deleted_files": deleted_count,
+#             "errors": errors,
+#         }
+
+#         logger.info(f"Story asset deletion complete: {deleted_count} files deleted")
+#         return result
+
+#     except Exception as e:
+#         logger.error(f"Error deleting story assets for {story_uuid}: {e}")
+#         import traceback
+
+#         logger.error(traceback.format_exc())
+#         return {"status": "error", "story_uuid": story_uuid, "error": str(e)}
+
+
+# @app.task(name="scripts.celery_tasks.generate_all_assets", base=LoggingTask, bind=True)
+# def generate_all_assets(
+#     self,
+#     output_dir: str,
+#     generate_audio: bool = True,
+#     generate_images: bool = True,
+#     generate_story_audio: bool = True,
+#     audio_model: str = "comfy-tts",
+#     audio_voice: str = "alloy",
+#     image_model: str = "gpt-image-1",
+#     image_size: str = "vertical",
+#     limit: int = 0,
+#     dry_run: bool = False,
+# ) -> Dict:
+#     """
+#     Generate all assets for all words in database.
+
+#     This is a thin wrapper around asset_orchestration.orchestrate_asset_generation().
+#     The orchestration module handles all CPU logic; this task just provides
+#     the Celery task interface and progress tracking.
+
+#     Args:
+#         limit: Number of words to process (0 = unlimited)
+#         dry_run: If True, only plan without executing
+
+#     Returns:
+#         Dict with overall results
+#     """
+#     from libs.asset_orchestration import orchestrate_asset_generation
+
+#     # Progress callback that updates Celery task state
+#     def progress_callback(current, total, word):
+#         self.update_state(
+#             state="PROGRESS",
+#             meta={"current": current, "total": total, "word": word},
+#         )
+#         logger.info(f"Progress: {current:6}/{total:6} - {word:<20}")
+
+#     # Task callbacks for dispatching GPU tasks
+#     task_callbacks = {
+#         "generate_word_audio_task": generate_word_audio_task,
+#         "generate_definition_audio_task": generate_definition_audio_task,
+#         "generate_definition_image_task": generate_definition_image_task,
+#         "generate_story_audio_task": generate_story_audio_task,
+#     }
+
+#     # Call orchestration library
+#     result_dict = orchestrate_asset_generation(
+#         output_dir=output_dir,
+#         generate_audio=generate_audio,
+#         generate_images=generate_images,
+#         generate_story_audio=generate_story_audio,
+#         audio_model=audio_model,
+#         audio_voice=audio_voice,
+#         image_model=image_model,
+#         image_size=image_size,
+#         limit=limit,
+#         dry_run=dry_run,
+#         task_callbacks=task_callbacks,
+#         progress_callback=progress_callback,
+#     )
+
+#     # Save dry run results to file
+#     if dry_run:
+#         dry_run_file = LOGS_DIR / "dry_run.json"
+#         try:
+#             with open(dry_run_file, "w") as f:
+#                 json.dump(result_dict, f, indent=2)
+#             logger.info(f"Dry run results saved to {dry_run_file}")
+#         except Exception as e:
+#             logger.error(f"Failed to save dry run results: {e}")
+
+#     return result_dict
 
 
 # ===== Packaging Tasks =====
 
 
-@app.task(name="scripts.celery_tasks.package_asset_group", base=LoggingTask, bind=True)
-def package_asset_group(self, letter: str, asset_dir: str, package_dir: str) -> Dict:
-    """
-    Package all assets for a specific letter group (a-f, 0-9).
-    Finds hires files matching the letter pattern, encodes them, and packages them.
-    Does NOT write to external_assets table - that table is deprecated.
+# @app.task(name="scripts.celery_tasks.package_asset_group", base=LoggingTask, bind=True)
+# def package_asset_group(self, letter: str, asset_dir: str, package_dir: str) -> Dict:
+#     """
+#     Package all assets for a specific letter group (a-f, 0-9).
+#     Finds hires files matching the letter pattern, encodes them, and packages them.
+#     Does NOT write to external_assets table - that table is deprecated.
 
-    Args:
-        letter: Single character (a-f, 0-9) to filter files by UUID first letter
-        asset_dir: Directory containing hires assets (expects audio/ and image/ subdirs)
-        package_dir: Directory for output package files
+#     Args:
+#         letter: Single character (a-f, 0-9) to filter files by UUID first letter
+#         asset_dir: Directory containing hires assets (expects audio/ and image/ subdirs)
+#         package_dir: Directory for output package files
 
-    Returns:
-        Dict with packaging results
-    """
-    # Setup letter-specific log file
-    letter_log_file = LOGS_DIR / f"{letter}.txt"
-    file_handler = logging.FileHandler(letter_log_file)
-    file_handler.setFormatter(
-        logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-    )
-    logger.addHandler(file_handler)
+#     Returns:
+#         Dict with packaging results
+#     """
+#     # Setup letter-specific log file
+#     letter_log_file = LOGS_DIR / f"{letter}.txt"
+#     file_handler = logging.FileHandler(letter_log_file)
+#     file_handler.setFormatter(
+#         logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
+#     )
+#     logger.addHandler(file_handler)
 
-    try:
-        logger.info(f"Starting asset packaging for letter group: {letter}")
+#     try:
+#         logger.info(f"Starting asset packaging for letter group: {letter}")
 
-        # Discover files for this letter
-        files_to_process = discover_files_for_letter(letter, asset_dir)
+#         # Discover files for this letter
+#         files_to_process = discover_files_for_letter(letter, asset_dir)
 
-        # Define progress callback
-        def progress_callback(current, total, meta):
-            self.update_state(
-                state="PROGRESS",
-                meta={
-                    "letter": letter,
-                    "current": current,
-                    "total": total,
-                    **meta,
-                },
-            )
+#         # Define progress callback
+#         def progress_callback(current, total, meta):
+#             self.update_state(
+#                 state="PROGRESS",
+#                 meta={
+#                     "letter": letter,
+#                     "current": current,
+#                     "total": total,
+#                     **meta,
+#                 },
+#             )
 
-        # Process packaging batch
-        result = process_packaging_batch(
-            files_to_process=files_to_process,
-            asset_dir=asset_dir,
-            package_dir=package_dir,
-            letter=letter,
-            encode_audio_fn=encode_and_package_audio,
-            encode_image_fn=encode_and_package_image,
-            progress_callback=progress_callback,
-        )
+#         # Process packaging batch
+#         result = process_packaging_batch(
+#             files_to_process=files_to_process,
+#             asset_dir=asset_dir,
+#             package_dir=package_dir,
+#             letter=letter,
+#             encode_audio_fn=encode_and_package_audio,
+#             encode_image_fn=encode_and_package_image,
+#             progress_callback=progress_callback,
+#         )
 
-        return result
+#         return result
 
-    finally:
-        # Remove the letter-specific log handler
-        logger.removeHandler(file_handler)
+#     finally:
+#         # Remove the letter-specific log handler
+#         logger.removeHandler(file_handler)
 
 
 @app.task(

@@ -66,6 +66,39 @@ def strip_tags_smart(text: str) -> str:
     return text
 
 
+def change_numbers_to_words(text: str) -> str:
+    """Change standalone numbers to words for better TTS pronunciation."""
+    number_map = {
+        "0": "zero",
+        "1": "one",
+        "2": "two",
+        "3": "three",
+        "4": "four",
+        "5": "five",
+        "6": "six",
+        "7": "seven",
+        "8": "eight",
+        "9": "nine",
+        "10": "ten",
+        "11": "eleven",
+        "12": "twelve",
+        "13": "thirteen",
+        "14": "fourteen",
+        "15": "fifteen",
+        "16": "sixteen",
+        "17": "seventeen",
+        "18": "eighteen",
+        "19": "nineteen",
+    }
+
+    def replace_number(match):
+        num_str = match.group(0)
+        return number_map.get(num_str, num_str)
+
+    # Replace standalone numbers only
+    return re.sub(r"\b(0|1|2|3|4|5|6|7|8|9|10)\b", replace_number, text)
+
+
 def log_400_error(error: BadRequestError, text: str, context: str) -> None:
     """Log 400 errors to errors.txt file."""
     error_file = Path("errors.txt")

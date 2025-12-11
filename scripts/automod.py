@@ -269,7 +269,11 @@ def load_nemo_canary_model():
         logger.info(f"[load_nemo_canary_model] Loading model: {model_name}")
         _nemo_model = EncDecMultiTaskModel.from_pretrained(model_name=model_name)
 
-        logger.info("[load_nemo_canary_model] Model loaded successfully")
+        # Set model to evaluation mode to avoid freezing issues
+        _nemo_model.eval()
+        _nemo_model.freeze()  # Properly freeze the model after loading
+
+        logger.info("[load_nemo_canary_model] Model loaded and frozen successfully")
         return _nemo_model
 
     except Exception as e:
