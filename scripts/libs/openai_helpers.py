@@ -61,6 +61,7 @@ def strip_tags_smart(text: str) -> str:
     text = re.sub(r"\betc\.", "etcetera.", text)
     # parentheses
 
+    text = re.sub(r"{phrase}.+?{/phrase}", "", text)
     text = re.sub(r"[()]", "", text)
 
     return text
