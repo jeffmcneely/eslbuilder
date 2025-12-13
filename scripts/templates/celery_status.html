@@ -96,11 +96,11 @@
 {% endblock %}
 
 {% block content %}
-<div class="auto-refresh-indicator" id="refreshIndicator">
-    <i class="bi bi-arrow-clockwise"></i> Auto-refresh in <span id="countdown">30</span>s
-</div>
 
 <div class="container mt-4" id="celery-status-container">
+    <div class="auto-refresh-indicator" id="refreshIndicator">
+        <i class="bi bi-arrow-clockwise"></i> Auto-refresh in <span id="countdown">30</span>s
+    </div>
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h1 id="celery-status-title"><i class="bi bi-speedometer2"></i> Celery Queue Status</h1>
         <div>
