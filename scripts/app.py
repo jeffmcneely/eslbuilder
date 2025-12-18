@@ -982,6 +982,19 @@ def api_download_files():
     return jsonify({"db_files": db_files, "package_files": package_files})
 
 
+@app.route("/download_file/<path:filename>")
+def download_file(filename):
+    """Download a file from the package directory (backwards compatibility route)."""
+    pkg_path = Path(PACKAGE_DIR) / filename
+    if pkg_path.exists():
+        return send_from_directory(PACKAGE_DIR, filename, as_attachment=True)
+    # Fallback to base dir for legacy files
+    fpath = BASE_DIR / filename
+    if fpath.exists():
+        return send_from_directory(BASE_DIR, filename, as_attachment=True)
+    return jsonify({"error": "File not found"}), 404
+
+
 # For Celery CLI discovery
 
 # Run Flask app when executed directly
