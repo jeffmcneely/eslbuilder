@@ -245,7 +245,10 @@ $(document).ready(function() {
         $('#prevPageBtn, #prevPageBtnBottom').prop('disabled', currentPage <= 1);
         $('#nextPageBtn, #nextPageBtnBottom').prop('disabled', currentPage >= totalPages);
         
-        // Render audio cards
+        // Sort by WER descending and render audio cards
+        response.rows.sort(function(a, b) {
+          return b.wer - a.wer;
+        });
         response.rows.forEach(function(item) {
           renderAudioCard(item);
         });
